@@ -18,6 +18,18 @@ module.exports = (test, { assert }) => {
     assert.throws(() => call('amy', 'project.create', { record: { name: 'x', start_date: '2027-05-02', end_date: '2027-05-01' } }), e => /結束日/.test(e.message));
   });
 
+  test('[專案] 開發票、入帳日期：PM 與財務可填、同仁看不到也不能改；毛利報表帶出', ({ call }) => {
+    const { project } = call('hazel', 'project.create', { record: { name: '開票測試', start_date: '2027-06-01' } });
+    assert.throws(() => call('amy', 'project.update', { id: project.id, expectedUpdatedAt: project.updated_at, patch: { invoice_date: '2027-06-10' } }), e => e.code === 'FORBIDDEN_ERROR');
+    const p1 = call('hazel', 'project.update', { id: project.id, expectedUpdatedAt: project.updated_at, patch: { invoice_date: '2027-06-10' } });
+    assert.strictEqual(p1.invoice_date, '2027-06-10');
+    const p2 = call('acc', 'project.update', { id: project.id, expectedUpdatedAt: p1.updated_at, patch: { received_date: '2027-07-05' } });
+    assert.strictEqual(p2.received_date, '2027-07-05');
+    assert.strictEqual('invoice_date' in call('amy', 'project.get', { id: project.id }).project, false);
+    const row = call('acc', 'budget.report').find(r => r.id === project.id);
+    assert.deepStrictEqual([row.invoice_date, row.received_date], ['2027-06-10', '2027-07-05']);
+  });
+
   test('[專案] 燈號：逾期或卡關紅燈、有待確認黃燈；卡關要寫原因；完成記完成時間', ({ call }) => {
     const { project } = call('hazel', 'project.create', { record: { name: '論壇', start_date: day(30), end_date: day(30) } });
     const t1 = call('hazel', 'task.create', { project_id: project.id, record: { title: 'A', due_date: day(10) } });

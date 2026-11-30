@@ -17,10 +17,10 @@ const TASK_CATEGORIES = ['合約行政', '整體時程', '視覺設計', '網站
 
 const PROJECT_FIELDS_ = ['name', 'client_id', 'client_name', 'project_type', 'venue', 'start_date', 'end_date',
   'pm_account', 'contract_amount', 'margin_threshold', 'drive_folder_url', 'success_notes', 'improve_notes',
-  'client_contact', 'client_contact_title', 'client_contact_info'];
+  'client_contact', 'client_contact_title', 'client_contact_info', 'invoice_date', 'received_date'];
 // 合約金額、毛利門檻是財務欄位；彙總欄位（quote_total…margin_rate）只能由預算重算寫入。
 const PROJECT_FINANCE_FIELDS_ = ['contract_amount', 'margin_threshold', 'margin_alert', 'quote_total',
-  'cost_estimate_total', 'cost_actual_total', 'margin_rate'];
+  'cost_estimate_total', 'cost_actual_total', 'margin_rate', 'invoice_date', 'received_date'];
 const TASK_FIELDS_ = ['category', 'title', 'owner_account', 'assistant_account', 'start_date', 'due_date', 'priority',
   'status', 'progress_note', 'next_step', 'blocker', 'waiting_on', 'note'];
 // 改到這些欄位才算「有更新進度」：只改備註不應該讓久未更新的提醒消失。

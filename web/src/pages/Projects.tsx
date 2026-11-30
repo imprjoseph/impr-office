@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { call } from "../api";
 import { MeetingList } from "./Meetings";
-import { Badge, Field, Loading, Modal, Page, RecordForm, Table, Tabs, money, pct, shortDate, useAction, useLoad, useLookups, useSaveQueue } from "../ui";
+import { Badge, Field, Loading, Modal, Page, RecordForm, SavingBadge, Table, Tabs, money, pct, shortDate, todayIso, useAction, useListSave, useLoad, useLookups, useSaveQueue } from "../ui";
 
 // 活動類型：和後端 PROJECT_TYPES 一致（「頒獎典禮」已改為「典禮」）
 export const PROJECT_TYPES = ["論壇", "研討會", "記者會", "展覽", "典禮", "訪查", "媒體宣傳", "教育訓練", "尾牙", "其他"];
@@ -38,12 +38,18 @@ function projectFields(contacts: any[]): Field[] {
 const FINANCE_FIELDS: Field[] = [
   { name: "contract_amount", label: "合約金額", type: "number" },
   { name: "margin_threshold", label: "毛利警示門檻（0.2 = 20%）", type: "number" },
+  { name: "invoice_date", label: "開發票日期", type: "date" },
+  { name: "received_date", label: "入帳日期", type: "date", hint: "客戶款項實際入帳的日期" },
 ];
 
 export function ProjectList() {
   const lk = useLookups();
-  const { data, error, loading, reload } = useLoad<any[]>("project.list");
-  const [creating, setCreating] = useState(false);
+  const list = useLoad<any[]>("project.list");
+  const { data, error, loading } = list;
+  // 新增時預先帶入的內容（從行事曆點某一天新增，就帶入活動日期）；null = 沒在新增
+  const [creating, setCreating] = useState<any | null>(null);
+  const [view, setView] = useState(() => localStorage.getItem("impr_project_view") || "list");
+  const switchView = (v: string) => { setView(v); localStorage.setItem("impr_project_view", v); };
   const [applyTemplate, setApplyTemplate] = useState(true);
   const [newType, setNewType] = useState("");
   const newContacts = useClientContacts(null);
@@ -60,17 +66,27 @@ export function ProjectList() {
     (!q || (p.name + p.code + (p.client_name || "")).toLowerCase().includes(q.toLowerCase())));
   const create = async (values: any) => {
     const r = await run(() => call<any>("project.create", { record: values, applyTemplate }), "已建立專案");
-    if (r) { setCreating(false); lk.refresh(["projects"]); location.hash = "#/projects/" + r.project.id; }
+    if (!r) return;
+    setCreating(null); lk.refresh(["projects"]);
+    // 行事曆上新增的留在行事曆，看得到排進去的位置；列表上新增的直接進專案
+    if (view === "calendar") list.reload(); else location.hash = "#/projects/" + r.project.id;
   };
   return (
     <Page title="專案與工作" sub="一場活動一個專案；每天更新狀態、最新進度、下一步、卡關原因，燈號由系統計算。"
-      actions={<button className="btn primary" onClick={() => setCreating(true)}>＋ 新增專案</button>}>
+      actions={<>
+        <div className="seg" role="group" aria-label="檢視方式">
+          <button className={view === "list" ? "on" : ""} onClick={() => switchView("list")}>列表</button>
+          <button className={view === "calendar" ? "on" : ""} onClick={() => switchView("calendar")}>行事曆</button>
+        </div>
+        <button className="btn primary" onClick={() => setCreating({})}>＋ 新增專案</button>
+      </>}>
       <div className="toolbar">
         <Tabs tabs={[["進行中", "進行中"], ["已結束", "已結束"], ["全部", "全部"]]} value={stage} onChange={setStage} />
         <input type="search" placeholder="搜尋名稱、編號、客戶" value={q} onChange={e => setQ(e.target.value)} aria-label="搜尋專案" />
       </div>
       <Loading error={error} loading={loading && !data} />
-      {data && <Table rows={rows} onRow={p => { location.hash = "#/projects/" + p.id; }} columns={[
+      {data && view === "calendar" && <ProjectCalendar list={list} rows={rows} onAdd={date => setCreating({ start_date: date })} />}
+      {data && view === "list" && <Table rows={rows} onRow={p => { location.hash = "#/projects/" + p.id; }} columns={[
         { key: "light", label: "燈號", render: p => p.light ? <Badge text={p.light} /> : "—" },
         { key: "name", label: "專案", render: p => <><b>{p.name}</b><small className="muted block">{p.code}・{p.client_name || "—"}</small></> },
         { key: "start_date", label: "活動日", render: p => shortDate(p.start_date) },
@@ -80,9 +96,9 @@ export function ProjectList() {
         { key: "margin", label: "毛利", num: true, hideSm: true, render: p => p.margin_rate != null ? <span className={p.margin_alert ? "red" : ""}>{pct(p.margin_rate)}</span> : "—" },
       ]} empty="沒有符合的專案。" />}
       {creating && (
-        <Modal title="新增專案" onClose={() => setCreating(false)}>
-          <RecordForm fields={projectFields(newContacts.contacts).concat(lk.can("admin", "manager", "accountant") ? FINANCE_FIELDS : [])} initial={undefined}
-            onSubmit={create} onCancel={() => setCreating(false)} busy={busy} submitLabel="建立"
+        <Modal title={"新增專案" + (creating.start_date ? "（" + creating.start_date + "）" : "")} onClose={() => setCreating(null)}>
+          <RecordForm fields={projectFields(newContacts.contacts).concat(lk.can("admin", "manager", "accountant") ? FINANCE_FIELDS : [])} initial={undefined} seed={creating}
+            onSubmit={create} onCancel={() => setCreating(null)} busy={busy} submitLabel="建立"
             onValuesChange={(name, v) => { if (name === "project_type") setNewType(v || ""); if (name === "client_id") newContacts.setClientId(v || null); }}
             extra={<>
               <label className="check"><input type="checkbox" checked={applyTemplate} onChange={e => setApplyTemplate(e.target.checked)} />
@@ -634,6 +650,99 @@ function Close({ project, bookings, reload }: { project: any; bookings: any[]; r
         </div>
       ))}
       <div className="modal-foot"><button className="btn primary" onClick={close} disabled={busy}>結案</button></div>
+    </div>
+  );
+}
+
+// ---------- 專案行事曆 ----------
+const WEEKDAYS = ["一", "二", "三", "四", "五", "六", "日"];
+const isoOf = (d: Date) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+
+/**
+ * 月曆：專案依活動日期到結束日期排在每一天上（沒填結束日只排活動當天）。
+ * 點空白處新增（帶入那天）；點專案就地修改或刪除，存檔在背景進行。沒填活動日期的列在下方。
+ */
+function ProjectCalendar({ list, rows, onAdd }: { list: any; rows: any[]; onAdd: (date: string) => void }) {
+  const lk = useLookups();
+  const today = todayIso();
+  const [month, setMonth] = useState(() => today.slice(0, 7));
+  const [editing, setEditing] = useState<any | null>(null);
+  const ls = useListSave(list);
+  const [y, m] = month.split("-").map(Number);
+  const first = new Date(y, m - 1, 1);
+  const start = new Date(y, m - 1, 1 - ((first.getDay() + 6) % 7));
+  const days = Array.from({ length: 42 }, (_, i) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + i));
+  const weeks = days[35].getMonth() === m - 1 ? 6 : 5;
+  const shift = (n: number) => { const d = new Date(y, m - 1 + n, 1); setMonth(isoOf(d).slice(0, 7)); };
+  const dated = rows.filter(p => p.start_date);
+  const undated = rows.filter(p => !p.start_date);
+  const on = (iso: string) => dated.filter(p => p.start_date <= iso && iso <= (p.end_date && p.end_date >= p.start_date ? p.end_date : p.start_date));
+  const tone = (p: any) => (p.light === "紅燈" ? "red" : p.light === "黃燈" ? "yellow" : ["已結案", "活動完成", "結案中"].includes(p.stage) ? "done" : p.stage === "暫停" ? "paused" : "");
+  const canFinance = (p: any) => lk.can("admin", "manager", "accountant") || p.pm_account === lk.me.account;
+  const canDelete = (p: any) => lk.can("admin", "manager") || p.pm_account === lk.me.account;
+
+  const save = (patch: any) => {
+    const before = editing;
+    setEditing(null);
+    if (!Object.keys(patch).length) return;
+    ls.save(before, patch, () => call("project.update", { id: before.id, expectedUpdatedAt: before.updated_at, patch }),
+      { ok: "已儲存", onSaved: () => lk.refresh(["projects"]), onFail: () => setEditing(before) });
+  };
+  const remove = () => {
+    const p = editing;
+    const typed = prompt("刪除後，這個專案的工作、會議、預算科目都會一起刪除，供應商檔期會取消。\n確定要刪除請輸入專案名稱：「" + p.name + "」");
+    if (typed === null) return;
+    if (typed.trim() !== String(p.name).trim()) { alert("名稱不符，沒有刪除。"); return; }
+    setEditing(null);
+    ls.remove(p, () => call("project.delete", { id: p.id, expectedUpdatedAt: p.updated_at }), { ok: "已刪除專案「" + p.name + "」", onDone: () => lk.refresh(["projects"]) });
+  };
+  const open = (e: React.MouseEvent, p: any) => {
+    e.stopPropagation();
+    if (p._pending) return;
+    setEditing(p);
+  };
+
+  return (
+    <div className="cal-wrap">
+      <div className="cal-head">
+        <button className="btn small" onClick={() => shift(-1)} aria-label="上個月">‹</button>
+        <b>{y} 年 {m} 月</b>
+        <button className="btn small" onClick={() => shift(1)} aria-label="下個月">›</button>
+        <button className="btn small" onClick={() => setMonth(today.slice(0, 7))}>本月</button>
+        <SavingBadge pending={ls.pending} />
+        <span className="spacer" />
+        <span className="muted small">點空白處新增專案，點專案可修改或刪除</span>
+      </div>
+      <div className="cal" style={{ gridTemplateRows: "auto repeat(" + weeks + ", minmax(92px, auto))" }}>
+        {WEEKDAYS.map(w => <div key={w} className="cal-wd">{w}</div>)}
+        {days.slice(0, weeks * 7).map(d => {
+          const iso = isoOf(d);
+          const items = on(iso);
+          return (
+            <div key={iso} className={"cal-day" + (d.getMonth() !== m - 1 ? " out" : "") + (iso === today ? " today" : "")}
+              onClick={() => onAdd(iso)} title={"在 " + iso + " 新增專案"}>
+              <span className="cal-num">{d.getDate()}</span>
+              {items.map(p => (
+                <button key={p.id} className={"cal-item " + tone(p) + (p._pending ? " pending" : "")} onClick={e => open(e, p)}
+                  title={p.name + "（" + (p.start_date || "") + (p.end_date && p.end_date !== p.start_date ? "～" + p.end_date : "") + "）" + (p.venue ? "・" + p.venue : "")}>
+                  {p.start_date === iso || d.getDay() === 1 ? p.name : "\u00a0"}
+                </button>
+              ))}
+            </div>
+          );
+        })}
+      </div>
+      {undated.length > 0 && <div className="card" style={{ marginTop: 14 }}>
+        <b>還沒排活動日期（{undated.length}）</b>
+        <div className="cal-undated">{undated.map(p => <button key={p.id} className={"cal-item " + tone(p)} onClick={e => open(e, p)}>{p.name}</button>)}</div>
+      </div>}
+      {editing && (
+        <Modal title={editing.name} onClose={() => setEditing(null)}>
+          <p className="muted small" style={{ marginTop: 0 }}>{editing.code}・{editing.stage}・PM {lk.nameOf(editing.pm_account)}　<a href={"#/projects/" + editing.id}>開啟專案 →</a></p>
+          <ProjectEditForm project={editing} finance={canFinance(editing)} onSubmit={save} onCancel={() => setEditing(null)} busy={false}
+            extra={canDelete(editing) && <button type="button" className="btn danger-link" onClick={remove}>刪除這個專案</button>} />
+        </Modal>
+      )}
     </div>
   );
 }

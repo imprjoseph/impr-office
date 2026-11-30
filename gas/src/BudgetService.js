@@ -291,6 +291,7 @@ const BudgetService = {
       id: p.id, code: p.code, name: p.name, stage: p.stage, pm_account: p.pm_account, start_date: p.start_date,
       contract_amount: p.contract_amount, quote_total: p.quote_total, cost_estimate_total: p.cost_estimate_total,
       cost_actual_total: p.cost_actual_total, margin_rate: p.margin_rate, margin_alert: p.margin_alert,
+      invoice_date: p.invoice_date, received_date: p.received_date,
     }));
   },
 };

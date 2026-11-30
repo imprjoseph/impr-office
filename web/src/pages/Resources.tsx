@@ -2,7 +2,7 @@ import { useState } from "react";
 import { call } from "../api";
 import { PROJECT_TYPES } from "./Projects";
 import Inventory from "./Inventory";
-import { Badge, CrudPage, Loading, Modal, Page, RecordForm, Table, Tabs, shortDate, useAction, useLoad, useLookups } from "../ui";
+import { Badge, CrudPage, Loading, Modal, Page, RecordForm, SavingBadge, Table, Tabs, shortDate, useAction, useListSave, useLoad, useLookups } from "../ui";
 
 export default function Resources() {
   const lk = useLookups();
@@ -32,13 +32,19 @@ export default function Resources() {
 
 function Sops() {
   const lk = useLookups();
-  const { data, error, loading, reload } = useLoad<any[]>("sop.list");
+  const sopList = useLoad<any[]>("sop.list");
+  const { data, error, loading, reload } = sopList;
+  const ls = useListSave(sopList);
+  const [draft, setDraft] = useState<any>(null);
   const [editing, setEditing] = useState<any | null | undefined>(undefined);
   const { busy, run } = useAction();
   const canWrite = lk.can("admin", "manager");
-  const save = async (v: any) => {
-    const r = await run(() => editing ? call("sop.update", { id: editing.id, expectedUpdatedAt: editing.updated_at, patch: v }) : call("sop.create", { record: v }), "已儲存草稿");
-    if (r) { setEditing(undefined); reload(); }
+  const save = (v: any) => {
+    const before = editing || null;
+    setEditing(undefined); setDraft(null);
+    ls.save(before, before ? v : { status: "draft", ...v }, () => before
+      ? call("sop.update", { id: before.id, expectedUpdatedAt: before.updated_at, patch: v })
+      : call("sop.create", { record: v }), { ok: "已儲存草稿", onFail: d => { setDraft(d); setEditing(before); } });
   };
   const publish = async (s: any) => {
     if (!confirm("發布「" + s.title + "」第 " + (s.version || "?") + " 版？同名的舊版會改成已停用。")) return;
@@ -49,15 +55,15 @@ function Sops() {
   return (
     <Page title="SOP 標準作業" sub="新版發布後舊版自動停用（保留不刪），同一份 SOP 永遠只有一個生效版本。"
       actions={canWrite && <button className="btn primary" onClick={() => setEditing(null)}>＋ 新增 SOP</button>}>
-      <Loading error={error} loading={loading && !data} />
+      <SavingBadge pending={ls.pending} /><Loading error={error} loading={loading && !data} />
       {data && <Table rows={data.slice().sort((a, b) => (a.status === "active" ? -1 : 1) - (b.status === "active" ? -1 : 1))} empty="還沒有 SOP。" columns={[
         { key: "s", label: "狀態", render: s => <Badge text={LABEL[s.status] || s.status} tone={s.status === "active" ? "green" : s.status === "draft" ? "yellow" : ""} /> },
         { key: "title", label: "SOP", render: s => <><b>{s.title}</b><small className="muted block">第 {s.version || "?"} 版・{s.category || ""}{s.project_types ? "・適用：" + s.project_types : ""}</small></> },
         { key: "file", label: "檔案", render: s => s.file_url ? <a href={s.file_url} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()}>開啟 ↗</a> : "—" },
-        { key: "x", label: "", render: s => canWrite ? <>{s.status === "draft" && <button className="btn small primary" disabled={busy} onClick={() => publish(s)}>發布</button>} <button className="btn small" onClick={() => setEditing(s)}>編輯</button></> : null },
+        { key: "x", label: "", render: s => canWrite ? <>{s.status === "draft" && <button className="btn small primary" disabled={busy} onClick={() => publish(s)}>發布</button>} <button className="btn small" disabled={s._pending} onClick={() => setEditing(s)}>編輯</button></> : null },
       ]} />}
       {editing !== undefined && <Modal title={editing ? editing.title : "新增 SOP（草稿）"} onClose={() => setEditing(undefined)}>
-        <RecordForm busy={busy} initial={editing || undefined} onCancel={() => setEditing(undefined)} onSubmit={save} fields={[
+        <RecordForm key={draft ? "draft" : "form"} initial={editing || undefined} seed={draft ? { ...(editing || {}), ...draft } : undefined} onCancel={() => { setEditing(undefined); setDraft(null); }} onSubmit={save} fields={[
           { name: "title", label: "名稱", required: true, full: true }, { name: "version", label: "版本" }, { name: "category", label: "類別" },
           { name: "effective_date", label: "生效日", type: "date" }, { name: "project_types", label: "適用活動類型（不勾＝全部）", type: "multi", options: PROJECT_TYPES, full: true },
           { name: "file_url", label: "檔案連結（雲端硬碟）", type: "url", full: true }, { name: "note", label: "備註", type: "textarea" },

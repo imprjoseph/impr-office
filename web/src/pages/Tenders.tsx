@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { call } from "../api";
-import { Badge, Field, Loading, Modal, Page, RecordForm, Table, Tabs, money, shortDate, useAction, useLoad, useLookups } from "../ui";
+import { Badge, Field, Loading, Modal, Page, RecordForm, SavingBadge, Table, Tabs, money, shortDate, useAction, useListSave, useLoad, useLookups } from "../ui";
 
 const LABEL: Record<string, string> = { evaluating: "評估中", preparing: "準備中", submitted: "已投標", won: "得標", lost: "未得標", skipped: "不投標" };
 const NEXT: Record<string, string[]> = { evaluating: ["preparing", "skipped"], preparing: ["evaluating", "submitted", "skipped"], submitted: ["won", "lost"], won: [], lost: [], skipped: ["evaluating"] };
@@ -25,7 +25,10 @@ const FIELDS: Field[] = [
 
 export default function Tenders() {
   const lk = useLookups();
-  const { data, error, loading, reload } = useLoad<any[]>("tender.list");
+  const tList = useLoad<any[]>("tender.list");
+  const { data, error, loading, reload } = tList;
+  const ls = useListSave(tList);
+  const [draft, setDraft] = useState<any>(null);
   const [tab, setTab] = useState("active");
   const [editing, setEditing] = useState<any | null | undefined>(undefined);
   const [converting, setConverting] = useState<any | null>(null);
@@ -34,9 +37,12 @@ export default function Tenders() {
   const rows = (data || []).filter(t => tab === "all" || (tab === "active" ? ["evaluating", "preparing", "submitted"].includes(t.status) : !["evaluating", "preparing", "submitted"].includes(t.status)));
   const decided = (data || []).filter(t => (t.opening_date || t.updated_at || "").startsWith(year) && ["won", "lost"].includes(t.status));
   const won = decided.filter(t => t.status === "won").length;
-  const save = async (v: any) => {
-    const r = await run(() => editing ? call("tender.update", { id: editing.id, expectedUpdatedAt: editing.updated_at, patch: v }) : call("tender.create", { record: v }), "已儲存");
-    if (r) { setEditing(undefined); reload(); }
+  const save = (v: any) => {
+    const before = editing || null;
+    setEditing(undefined); setDraft(null);
+    ls.save(before, before ? v : { status: "evaluating", ...v }, () => before
+      ? call("tender.update", { id: before.id, expectedUpdatedAt: before.updated_at, patch: v })
+      : call("tender.create", { record: v }), { ok: "已儲存", onFail: d => { setDraft(d); setEditing(before); } });
   };
   const setStatus = async (t: any, status: string) => {
     const r = await run(() => call<any>("tender.setStatus", { id: t.id, expectedUpdatedAt: t.updated_at, status }), "已改成「" + LABEL[status] + "」");
@@ -54,9 +60,9 @@ export default function Tenders() {
         <div className="stat"><b>{won}</b><span>今年得標</span></div>
         <div className="stat"><b>{decided.length ? Math.round(won / decided.length * 100) + "%" : "—"}</b><span>今年得標率</span></div>
       </div>
-      <Tabs tabs={[["active", "進行中"], ["done", "已結束"], ["all", "全部"]]} value={tab} onChange={setTab} />
+      <Tabs tabs={[["active", "進行中"], ["done", "已結束"], ["all", "全部"]]} value={tab} onChange={setTab} /><SavingBadge pending={ls.pending} />
       <Loading error={error} loading={loading && !data} />
-      {data && <Table rows={rows} onRow={t => setEditing(t)} empty="沒有標案。" columns={[
+      {data && <Table rows={rows} onRow={ls.guard(t => setEditing(t))} empty="沒有標案。" columns={[
         { key: "status", label: "狀態", render: t => <Badge text={LABEL[t.status]} /> },
         { key: "title", label: "標案", render: t => <><b>{t.title}</b><small className="muted block">{t.agency}{t.tender_no ? "・" + t.tender_no : ""}</small></> },
         { key: "deadline", label: "截標", render: t => shortDate(t.deadline_date) },
@@ -73,7 +79,7 @@ export default function Tenders() {
               {editing.project_id && <a className="btn small" href={"#/projects/" + editing.project_id}>開啟專案</a>}
             </div>
           )}
-          <RecordForm key={editing ? editing.updated_at : "new"} fields={FIELDS} initial={editing || undefined} onSubmit={save} onCancel={() => setEditing(undefined)} busy={busy} />
+          <RecordForm key={(editing ? editing.updated_at : "new") + (draft ? "-draft" : "")} fields={FIELDS} initial={editing || undefined} seed={draft ? { ...(editing || {}), ...draft } : undefined} onSubmit={save} onCancel={() => { setEditing(undefined); setDraft(null); }} busy={busy} />
         </Modal>
       )}
       {converting && (

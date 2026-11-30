@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { call } from "../api";
-import { Badge, Field, Loading, Modal, Page, RecordForm, Table, Tabs, money, shortDate, useAction, useLoad, useLookups } from "../ui";
+import { Badge, Field, Loading, Modal, Page, RecordForm, SavingBadge, Table, Tabs, money, shortDate, useAction, useListSave, useLoad, useLookups } from "../ui";
 import { EXPENSE_LABEL } from "./Dashboard";
 
 export default function Expenses() {
@@ -10,7 +10,10 @@ export default function Expenses() {
   if (lk.can("admin", "accountant")) tabs.push(["pay", "待付款"]);
   if (lk.can("admin", "manager", "accountant")) tabs.push(["all", "全部"]);
   const [scope, setScope] = useState("mine");
-  const { data, error, loading, reload } = useLoad<any[]>("expense.list", { scope });
+  const expList = useLoad<any[]>("expense.list", { scope });
+  const { data, error, loading, reload } = expList;
+  const ls = useListSave(expList);
+  const [draft, setDraft] = useState<any>(null);
   const cats = useLoad<string[]>("expense.categories");
   const [editing, setEditing] = useState<any | null | undefined>(undefined);
   const [viewing, setViewing] = useState<any | null>(null);
@@ -43,9 +46,12 @@ export default function Expenses() {
     try { setLines(await call<any[]>("budget.lineOptions", { project_id: projectId })); } catch { setLines([]); }
   };
   const open = (e: any | null) => { setEditing(e); setPayee(e?.payee || ""); loadLines(e?.project_id); };
-  const save = async (v: any) => {
-    const r = await run(() => editing ? call("expense.update", { id: editing.id, expectedUpdatedAt: editing.updated_at, patch: v }) : call("expense.create", { record: v }), "已儲存草稿");
-    if (r) { setEditing(undefined); reload(); }
+  const save = (v: any) => {
+    const before = editing || null;
+    setEditing(undefined); setDraft(null);
+    ls.save(before, before ? v : { status: "draft", ...v }, () => before
+      ? call("expense.update", { id: before.id, expectedUpdatedAt: before.updated_at, patch: v })
+      : call("expense.create", { record: v }), { ok: "已儲存草稿", onFail: d => { setDraft(d); open(before); } });
   };
   const act = async (e: any, action: string, ok: string, needNote?: string) => {
     let note: string | null = null;
@@ -57,11 +63,11 @@ export default function Expenses() {
   return (
     <Page title="請款與報帳" sub="申請人送出 → 直屬主管核准 → 會計付款；掛專案的費用核准後自動計入專案成本。"
       actions={<button className="btn primary" onClick={() => open(null)}>＋ 新增請款</button>}>
-      <Tabs tabs={tabs} value={scope} onChange={setScope} />
+      <SavingBadge pending={ls.pending} /><Tabs tabs={tabs} value={scope} onChange={setScope} />
       <Loading error={error} loading={loading && !data} />
       {data && <>
         <p className="muted">{data.length} 筆，合計 {money(total)} 元</p>
-        <Table rows={data} onRow={e => setViewing(e)} empty="沒有請款。" columns={[
+        <Table rows={data} onRow={ls.guard(e => setViewing(e))} empty="沒有請款。" columns={[
           { key: "status", label: "狀態", render: e => <span className="quote-list"><Badge text={EXPENSE_LABEL[e.status]} />{e.over_budget && <Badge text={e.over_budget.draft ? "送出會超出核定" : "超出核定"} tone="red" />}</span> },
           { key: "description", label: "內容", render: e => <><b>{e.description}</b><small className="muted block">{e.category}・{lk.projectName(e.project_id)}</small></> },
           { key: "who", label: "申請人", hideSm: true, render: e => lk.nameOf(e.claimant_account) },
@@ -104,7 +110,7 @@ export default function Expenses() {
       )}
       {editing !== undefined && (
         <Modal title={editing ? "修改請款" : "新增請款"} onClose={() => setEditing(undefined)}>
-          <RecordForm busy={busy} initial={editing || undefined} onSubmit={save} onCancel={() => setEditing(undefined)} submitLabel="存成草稿"
+          <RecordForm key={draft ? "draft" : "form"} initial={editing || undefined} seed={draft ? { ...(editing || {}), ...draft } : undefined} onSubmit={save} onCancel={() => { setEditing(undefined); setDraft(null); }} submitLabel="存成草稿"
             fields={fields} onValuesChange={(name, v) => { if (name === "project_id") loadLines(v); if (name === "payee") setPayee(v || ""); }} />
         </Modal>
       )}

@@ -41,7 +41,102 @@ export function useLoad<T>(action: string | null, payload?: Record<string, unkno
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [action, key, ...deps]);
   useEffect(() => { reload(); }, [reload]);
-  return { data, error, loading, reload, setData };
+  /** 只改畫面上的資料（連同暫存），不連後端：存檔時先顯示、不必等重新載入。 */
+  const mutate = useCallback((fn: (d: T) => T) => {
+    setData(d => {
+      if (d === null) return d;
+      const next = fn(d);
+      if (action && !NO_MEMO.test(action)) loadMemo.set(memoKey, next);
+      return next;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [action, key]);
+  return { data, error, loading, reload, setData, mutate };
+}
+
+/**
+ * 列表的「先顯示、背景存檔」：按下儲存就關掉表單、列表立刻改好，請求在背景送出。
+ * - 成功：用後端回傳的那筆取代畫面上的暫時資料；全部送完後再安靜重新載入一次，補上後端才算得出的欄位（不顯示載入中）。
+ * - 失敗：列表還原、跳出原因，並把剛填的內容交回 onFail，讓頁面重新打開表單，不必重打。
+ * - 還沒存完的列標成「儲存中」，點了不會打開（避免拿舊版本去改而衝突）；此時關閉網頁會先詢問。
+ */
+export function useListSave(list: { mutate: (fn: (d: any[]) => any[]) => void; reload: () => Promise<void> | void }) {
+  const toast = useToast();
+  const [pending, setPending] = useState(0);
+  const pendingRef = useRef(0);
+  const reloadAfter = useRef(false);
+  const listRef = useRef(list);
+  listRef.current = list;
+
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => { if (pendingRef.current > 0) { e.preventDefault(); e.returnValue = ""; } };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, []);
+
+  const track = async <R,>(request: () => Promise<R>, quietReload: boolean) => {
+    pendingRef.current++; setPending(pendingRef.current);
+    if (quietReload) reloadAfter.current = true;
+    try { return await request(); }
+    finally {
+      pendingRef.current--; setPending(pendingRef.current);
+      if (pendingRef.current === 0 && reloadAfter.current) { reloadAfter.current = false; listRef.current.reload(); }
+    }
+  };
+  const fail = (e: unknown) => {
+    const err = e as ApiError;
+    toast(err.code === "CONFLICT_ERROR" ? "資料已被別人修改，已重新載入，請再改一次" : "沒有存成功：" + err.message, "err");
+    if (err.code === "CONFLICT_ERROR") reloadAfter.current = true;
+  };
+
+  /** before：原本那筆（新增時為 null）；values：表單送出的欄位；request：真正的存檔請求，回傳存好的那筆。 */
+  const save = (before: any | null, values: any, request: () => Promise<any>,
+    opts: { ok?: string; quietReload?: boolean; onSaved?: (rec: any) => void; onFail?: (values: any) => void } = {}) => {
+    const tempId = before ? before.id : "tmp_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6);
+    const { mutate } = listRef.current;
+    mutate(rows => before
+      ? rows.map(r => (r.id === before.id ? { ...r, ...values, _pending: true } : r))
+      : [{ ...values, id: tempId, _pending: true }, ...rows]);
+    return track(request, opts.quietReload !== false).then(rec => {
+      const saved = rec && typeof rec === "object" && rec.id ? rec : null;
+      listRef.current.mutate(rows => {
+        const has = rows.some(r => r.id === tempId);
+        if (!saved) return rows.map(r => (r.id === tempId ? { ...r, _pending: false } : r));
+        return has ? rows.map(r => (r.id === tempId ? { ...r, ...saved, _pending: false } : r)) : [saved, ...rows];
+      });
+      if (opts.ok) toast(opts.ok);
+      opts.onSaved && opts.onSaved(saved);
+      return saved;
+    }, e => {
+      listRef.current.mutate(rows => before
+        ? rows.map(r => (r.id === before.id ? before : r))
+        : rows.filter(r => r.id !== tempId));
+      fail(e);
+      opts.onFail && opts.onFail(values);
+      return undefined;
+    });
+  };
+
+  const remove = (before: any, request: () => Promise<unknown>, opts: { ok?: string; onDone?: () => void } = {}) => {
+    listRef.current.mutate(rows => rows.filter(r => r.id !== before.id));
+    return track(request, false).then(() => {
+      if (opts.ok) toast(opts.ok);
+      opts.onDone && opts.onDone();
+    }, e => {
+      listRef.current.mutate(rows => (rows.some(r => r.id === before.id) ? rows : [before, ...rows]));
+      fail(e);
+    });
+  };
+
+  /** 給 Table 的 onRow 包一層：儲存中的列先不打開。 */
+  const guard = <A,>(fn?: (r: A) => void) => (fn ? (r: any) => { if (r && r._pending) toast("這筆還在儲存，請稍候"); else fn(r); } : undefined);
+
+  return { save, remove, guard, pending };
+}
+
+/** 背景存檔的進度提示，放在列表上方工具列。 */
+export function SavingBadge({ pending }: { pending: number }) {
+  return pending > 0 ? <span className="muted small save-state">儲存中…</span> : null;
 }
 
 /** 登出或換帳號時清掉暫存，下一個人不會看到上一個人的資料。 */
@@ -178,7 +273,7 @@ export function Table({ rows, columns, onRow, empty }: { rows: any[]; columns: C
         <thead><tr>{columns.map(c => <th key={c.key} className={(c.num ? "num " : "") + (c.hideSm ? "hide-sm" : "")}>{c.label}</th>)}</tr></thead>
         <tbody>
           {rows.map((r, i) => (
-            <tr key={r.id || i} className={onRow ? "clickable" : ""} tabIndex={onRow ? 0 : undefined}
+            <tr key={r.id || i} className={(onRow ? "clickable" : "") + (r._pending ? " pending" : "")} tabIndex={onRow ? 0 : undefined}
               onClick={onRow ? () => onRow(r) : undefined} onKeyDown={onRow ? e => { if (e.key === "Enter") onRow(r); } : undefined}>
               {columns.map(c => <td key={c.key} className={(c.num ? "num " : "") + (c.hideSm ? "hide-sm" : "")}>{c.render ? c.render(r) : String((r as any)[c.key] ?? "—")}</td>)}
             </tr>
@@ -259,11 +354,12 @@ export function FieldInput({ f, value, onChange }: { f: Field; value: any; onCha
 }
 
 /** 表單：只送有變動的欄位（更新時），新增時送全部有值的欄位。 */
-export function RecordForm({ fields, initial, onSubmit, onCancel, submitLabel, busy, extra, onValuesChange }: {
-  fields: Field[]; initial?: any; onSubmit: (values: any) => void; onCancel: () => void; submitLabel?: string; busy?: boolean; extra?: ReactNode;
+export function RecordForm({ fields, initial, seed, onSubmit, onCancel, submitLabel, busy, extra, onValuesChange }: {
+  /** initial：原本那筆（有就只送出改過的欄位）；seed：預先填入的內容（存檔失敗時放回剛填的，不影響比對）。 */
+  fields: Field[]; initial?: any; seed?: any; onSubmit: (values: any) => void; onCancel: () => void; submitLabel?: string; busy?: boolean; extra?: ReactNode;
   onValuesChange?: (name: string, value: any) => void;
 }) {
-  const [values, setValues] = useState<any>(() => Object.fromEntries(fields.map(f => [f.name, initial ? initial[f.name] ?? null : null])));
+  const [values, setValues] = useState<any>(() => Object.fromEntries(fields.map(f => [f.name, (seed || initial) ? (seed || initial)[f.name] ?? null : null])));
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     const out: any = {};
@@ -303,33 +399,44 @@ export function CrudPage({ title, sub, prefix, fields, columns, canWrite, listAc
   /** 有填就多一顆「從 Excel 匯入」：檔案在瀏覽器裡讀，直接送到後端這個動作。 */
   importAction?: string; importHint?: string;
 }) {
-  const { data, error, loading, reload } = useLoad<any[]>(listAction || prefix + ".list");
+  const list = useLoad<any[]>(listAction || prefix + ".list");
+  const { data, error, loading, reload } = list;
   const [editing, setEditing] = useState<any | null | undefined>(undefined);
+  // 存檔失敗時把剛填的內容放回表單（新增時沒有原本那筆，只能靠這個）
+  const [draft, setDraft] = useState<any>(null);
   const [q, setQ] = useState("");
-  const { busy, run } = useAction();
+  const ls = useListSave(list);
   const rows = (data || []).filter(r => !q || (searchKeys || fields.map(f => f.name)).some(k => String(r[k] ?? "").toLowerCase().includes(q.toLowerCase())));
-  const save = async (values: any) => {
-    const r = await run(() => editing
-      ? call(prefix + ".update", { id: editing.id, expectedUpdatedAt: editing.updated_at, patch: values })
-      : call(prefix + ".create", { record: values }), "已儲存");
-    if (r) { setEditing(undefined); reload(); onChanged && onChanged(); }
+  const close = () => { setEditing(undefined); setDraft(null); };
+  const save = (values: any) => {
+    const before = editing || null;
+    close();
+    ls.save(before, values, () => before
+      ? call(prefix + ".update", { id: before.id, expectedUpdatedAt: before.updated_at, patch: values })
+      : call(prefix + ".create", { record: values }), {
+      ok: "已儲存", quietReload: false,
+      onSaved: () => { onChanged && onChanged(); },
+      onFail: v => { setDraft(v); setEditing(before); },
+    });
   };
-  const remove = async () => {
+  const remove = () => {
     if (!editing || !confirm("確定要刪除「" + (editing.name || editing.title || editing.service || "這筆") + "」？刪除後在列表上就看不到了。")) return;
-    const r = await run(() => call(prefix + ".delete", { id: editing.id, expectedUpdatedAt: editing.updated_at }), "已刪除");
-    if (r) { setEditing(undefined); reload(); onChanged && onChanged(); }
+    const before = editing;
+    close();
+    ls.remove(before, () => call(prefix + ".delete", { id: before.id, expectedUpdatedAt: before.updated_at }), { ok: "已刪除", onDone: () => { onChanged && onChanged(); } });
   };
   return (
     <Page title={title} sub={sub} actions={<>
       {importAction && <ImportButton action={importAction} hint={importHint} onDone={() => { reload(); onChanged && onChanged(); }} />}
       {canWrite && <button className="btn primary" onClick={() => setEditing(null)}>＋ 新增</button>}
     </>}>
-      <div className="toolbar"><input type="search" placeholder="搜尋" value={q} onChange={e => setQ(e.target.value)} aria-label="搜尋" /><span className="muted">{rows.length} 筆</span></div>
+      <div className="toolbar"><input type="search" placeholder="搜尋" value={q} onChange={e => setQ(e.target.value)} aria-label="搜尋" /><span className="muted">{rows.length} 筆</span><SavingBadge pending={ls.pending} /></div>
       <Loading error={error} loading={loading && !data} />
-      {data && <Table rows={rows} columns={columns} onRow={canWrite ? r => setEditing(r) : undefined} />}
+      {data && <Table rows={rows} columns={columns} onRow={canWrite ? ls.guard(r => setEditing(r)) : undefined} />}
       {editing !== undefined && (
-        <Modal title={editing ? "編輯" : "新增" + title} onClose={() => setEditing(undefined)}>
-          <RecordForm fields={fields} initial={editing || undefined} onSubmit={save} onCancel={() => setEditing(undefined)} busy={busy}
+        <Modal title={editing ? "編輯" : "新增" + title} onClose={close}>
+          <RecordForm key={draft ? "draft" : "form"} fields={fields} initial={editing || undefined} seed={draft ? Object.assign({}, editing || {}, draft) : undefined}
+            onSubmit={save} onCancel={close}
             extra={editing && <button type="button" className="btn danger-link" onClick={remove}>刪除這筆</button>} />
         </Modal>
       )}

@@ -86,7 +86,9 @@ const TABLES = {
     'client_contact, client_contact_title, client_contact_info, ' +
     // 報價單審核：草稿 → 送審中 → 已核定（主管核定後鎖住，要改請主管退回成草稿）；退回 = 主管要求修改
     'quote_status, quote_submitted_at:dt, quote_approved_by, quote_approved_at:dt, quote_review_note, ' +
-    'quote_approved_total:num, cost_approved_total:num, quote_date:date, quote_valid_until:date, quote_terms') },
+    'quote_approved_total:num, cost_approved_total:num, quote_date:date, quote_valid_until:date, quote_terms, ' +
+    // 開發票、入帳（收到款項）日期：每案一組，財務欄位
+    'invoice_date:date, received_date:date') },
   // 欄位對應追蹤表「工作進度」：每天只需更新狀態、最新進度、下一步、卡關原因。
   project_tasks: { prefix: 'tsk', cache: false, columns: cols_(
     'project_id!, code, category, title!, owner_account, assistant_account, start_date:date, due_date:date, ' +
