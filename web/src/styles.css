@@ -203,3 +203,4 @@ tr.pending td { opacity: .55; }
 .cal-undated { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .cal-undated .cal-item { width: auto; }
 @media (max-width: 720px) { .cal-item { font-size: .7rem; padding: 1px 3px; } .cal { grid-template-rows: auto !important; } .cal-day { min-height: 70px; } }
+.punch-done { margin-top: 8px; padding: 6px 12px; }

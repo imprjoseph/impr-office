@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
-import { call } from "../api";
-import { Badge, Loading, Modal, Page, RecordForm, Table, Tabs, useAction, useLoad, useLookups } from "../ui";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ApiError, call } from "../api";
+import { Badge, Loading, Modal, Page, RecordForm, Table, Tabs, useAction, useLoad, useLookups, useToast } from "../ui";
 
 const FLAG: Record<string, string> = { LATE: "遲到", EARLY: "早退", UNAPPROVED_OT: "未申請延時" };
 const MODE: Record<string, string> = { OFFICE: "辦公室", TRIP: "出差", FIX: "補卡", SITE: "派遣現場" };
@@ -12,6 +12,19 @@ function deviceKey(): string {
   if (!k) { k = "dev-" + crypto.randomUUID(); localStorage.setItem("impr_device_key", k); }
   return k;
 }
+
+// ---------- 打卡：先顯示、背景寫入 ----------
+// 按下打卡就把這筆放進這台設備的待送清單（localStorage），畫面立刻顯示，再在背景送到後端。
+// 網路斷了或系統忙碌就留在清單裡，每 20 秒、恢復連線、下次打開頁面時自動重送；後端以按下的時間記錄（最多往前 5 分鐘）。
+interface QueuedPunch { qid: string; account: string; punch: "IN" | "OUT"; client_at: number; ip: string; device_key: string; extra?: any }
+const QUEUE_KEY = "impr_punch_queue";
+const readQueue = (): QueuedPunch[] => { try { return JSON.parse(localStorage.getItem(QUEUE_KEY) || "[]"); } catch { return []; } };
+const writeQueue = (q: QueuedPunch[]) => localStorage.setItem(QUEUE_KEY, JSON.stringify(q));
+const RETRY_CODES = ["NETWORK", "INTERNAL", "LOCK_ERROR", "INTERNAL_ERROR"];
+const taipei = (ms: number) => {
+  const d = new Date(ms + 8 * 3600e3).toISOString();
+  return { date: d.slice(0, 10), time: d.slice(11, 19) };
+};
 
 export default function Attendance() {
   const lk = useLookups();
@@ -38,17 +51,75 @@ export function Mine({ api = "attendance." }: { api?: string }) {
   const opts = useLoad<any>(self.options);
   const [form, setForm] = useState<string | null>(null);
   const [trip, setTrip] = useState<string | null>(null);
+  const [tripAt, setTripAt] = useState(0);
   const [ip, setIp] = useState("");
+  const ipRef = useRef("");
   const { busy, run } = useAction();
-  useEffect(() => { fetch("https://api.ipify.org?format=json").then(r => r.json()).then(j => setIp(j.ip)).catch(() => setIp("")); }, []);
-  const punch = async (p: string, extra?: any) => {
-    const r = await run(() => call<any>("attendance.punch", Object.assign({ punch: p, ip, device_key: deviceKey() }, extra || {})));
-    if (r) { alert((p === "IN" ? "上班" : "下班") + "打卡成功 " + r.record.punch_time.slice(0, 5) + (r.record.mode === "TRIP" ? "（出差，待主管確認）" : "") + (r.flags.length ? "・" + r.flags.join("、") : "")); setTrip(null); reload(); }
-    else if (!extra) setTrip(p); // 不在辦公室：改填出差資訊
+  const toast = useToast();
+  const isStaff = api === "attendance.";
+  useEffect(() => { fetch("https://api.ipify.org?format=json").then(r => r.json()).then(j => { ipRef.current = j.ip; setIp(j.ip); }).catch(() => setIp("")); }, []);
+  // 這台設備算不算辦公室：事先知道，打卡時就不必等後端回覆才決定要不要填出差資訊
+  const where = useLoad<any>(isStaff && ip ? "attendance.whereAmI" : null, { ip, device_key: deviceKey() }, [ip]);
+  const [queue, setQueue] = useState<QueuedPunch[]>(() => readQueue().filter(q => q.account === lk.me.account));
+  const [done, setDone] = useState("");
+  const inflight = useRef<Record<string, boolean>>({});
+  const reloadRef = useRef(reload);
+  reloadRef.current = reload;
+  const drop = (qid: string) => {
+    writeQueue(readQueue().filter(x => x.qid !== qid));
+    setQueue(readQueue().filter(x => x.account === lk.me.account));
+  };
+  const send = useCallback(async (q: QueuedPunch) => {
+    if (inflight.current[q.qid]) return;
+    inflight.current[q.qid] = true;
+    try {
+      const r = await call<any>("attendance.punch", Object.assign({}, q.extra || {}, { punch: q.punch, ip: q.ip || ipRef.current, device_key: q.device_key, client_at: q.client_at }));
+      drop(q.qid);
+      setDone(d => d && (q.punch === "IN" ? "上班" : "下班") + "打卡 " + r.record.punch_time.slice(0, 5) + (r.record.mode === "TRIP" ? "（出差，待主管確認）" : ""));
+      const label = (q.punch === "IN" ? "上班" : "下班") + "打卡已存檔 " + r.record.punch_time.slice(0, 5);
+      if (r.flags.length) toast(label + "・" + r.flags.join("、"), "err"); else toast(label + (r.record.mode === "TRIP" ? "（出差，待主管確認）" : ""));
+      reloadRef.current();
+    } catch (e) {
+      const err = e as ApiError;
+      if (RETRY_CODES.includes(err.code)) return; // 留在清單裡，稍後自動重送
+      drop(q.qid);
+      setDone("");
+      if (/地點|出差/.test(err.message) && !q.extra) { setTripAt(q.client_at); setTrip(q.punch); toast("這台設備目前不算辦公室，請填出差資訊", "err"); }
+      else toast((q.punch === "IN" ? "上班" : "下班") + "打卡沒有成功：" + err.message, "err");
+      reloadRef.current();
+    } finally {
+      delete inflight.current[q.qid];
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lk.me.account]);
+  // 打開頁面、每 20 秒、恢復連線時，把還沒送出的打卡補送
+  useEffect(() => {
+    if (!isStaff) return;
+    const flush = () => readQueue().filter(q => q.account === lk.me.account).forEach(send);
+    flush();
+    const t = window.setInterval(flush, 20000);
+    window.addEventListener("online", flush);
+    return () => { window.clearInterval(t); window.removeEventListener("online", flush); };
+  }, [isStaff, lk.me.account, send]);
+
+  const punch = (p: "IN" | "OUT", extra?: any, at?: number) => {
+    const clientAt = at || Date.now();
+    const today0 = taipei(clientAt).date;
+    const inDone = (data?.attendance || []).find((a: any) => a.work_date === today0 && a.punch === "IN") || queue.find(q => q.punch === "IN" && taipei(q.client_at).date === today0);
+    if (p === "IN" && inDone) { toast("今天已在 " + (inDone.punch_time || taipei(inDone.client_at).time).slice(0, 5) + " 打過上班卡", "err"); return; }
+    // 已知這台設備不算辦公室：直接請他填出差資訊（時間仍以現在按下的為準）
+    if (!extra && where.data && !where.data.office) { setTripAt(clientAt); setTrip(p); return; }
+    const q: QueuedPunch = { qid: "q" + clientAt + Math.random().toString(36).slice(2, 6), account: lk.me.account, punch: p, client_at: clientAt, ip: ipRef.current, device_key: deviceKey(), extra };
+    // 下班卡還沒送出又按一次：以最後一次為準
+    writeQueue(readQueue().filter(x => !(x.account === q.account && x.punch === "OUT" && p === "OUT" && !inflight.current[x.qid])).concat(q));
+    setQueue(readQueue().filter(x => x.account === lk.me.account));
+    setTrip(null);
+    setDone((p === "IN" ? "上班" : "下班") + "打卡 " + taipei(clientAt).time.slice(0, 5) + (extra ? "（出差）" : ""));
+    send(q);
   };
   const tripSubmit = async (v: any) => {
     const geo = await new Promise<any>(res => navigator.geolocation ? navigator.geolocation.getCurrentPosition(p => res({ lat: p.coords.latitude, lng: p.coords.longitude }), () => res({}), { timeout: 8000 }) : res({}));
-    punch(trip!, Object.assign({}, v, geo));
+    punch(trip as "IN" | "OUT", Object.assign({}, v, geo), tripAt && Date.now() - tripAt < 5 * 60e3 ? tripAt : undefined);
   };
   const apply = async (kind: string, v: any) => {
     const action = api + ({ leave: "applyLeave", overtime: "applyOvertime", correction: "applyCorrection" } as Record<string, string>)[kind];
@@ -60,20 +131,26 @@ export function Mine({ api = "attendance." }: { api?: string }) {
     if (r) reload();
   };
   const today = data?.today;
-  const todayRecs = (data?.attendance || []).filter((a: any) => a.work_date === today);
+  // 還在送的打卡也一起顯示（標「儲存中」）
+  const pendingRecs = queue.map(q => ({ id: q.qid, work_date: taipei(q.client_at).date, punch: q.punch, punch_time: taipei(q.client_at).time, mode: q.extra ? "TRIP" : "OFFICE", status: "儲存中", _pending: true }));
+  const pendingIds = new Set(pendingRecs.map(r => r.work_date + r.punch));
+  const allRecs = [...pendingRecs.filter(r => r.work_date.slice(0, 7) === month), ...(data?.attendance || []).filter((a: any) => !(a.punch === "OUT" && pendingIds.has(a.work_date + "OUT")))];
+  const todayRecs = allRecs.filter((a: any) => a.work_date === (today || taipei(Date.now()).date));
+  const tOf = (p: string) => { const r: any = todayRecs.find((a: any) => a.punch === p); return r ? r.punch_time.slice(0, 5) + (r._pending ? "（儲存中）" : "") : "—"; };
   return (
     <>
       {api === "attendance." && <div className="punch card">
         <div>
           <b>今天 {today ? today.replace(/-/g, "/") : ""}</b>
-          <p className="muted">上班 {todayRecs.find((a: any) => a.punch === "IN")?.punch_time?.slice(0, 5) || "—"}・下班 {todayRecs.find((a: any) => a.punch === "OUT")?.punch_time?.slice(0, 5) || "—"}・補休餘額 {data?.compBalance ?? "—"} 小時</p>
+          <p className="muted">上班 {tOf("IN")}・下班 {tOf("OUT")}・補休餘額 {data?.compBalance ?? "—"} 小時</p>
+          {done && <p className="ok-msg punch-done">✓ {done}　{queue.length ? <small>儲存中…{navigator.onLine ? "" : "（目前離線，恢復連線後自動補送）"}</small> : <small>已存檔</small>}</p>}
         </div>
         <div className="punch-btns">
-          <button className="btn primary big" disabled={busy} onClick={() => punch("IN")}>上班打卡</button>
-          <button className="btn big" disabled={busy} onClick={() => punch("OUT")}>下班打卡</button>
+          <button className="btn primary big" onClick={() => punch("IN")}>上班打卡</button>
+          <button className="btn big" onClick={() => punch("OUT")}>下班打卡</button>
         </div>
       </div>}
-      {api === "attendance." && <ThisDevice ip={ip} />}
+      {isStaff && <ThisDevice ip={ip} w={where} />}
       <div className="toolbar">
         <input type="month" value={month} onChange={e => setMonth(e.target.value)} aria-label="月份" />
         <span className="spacer" />
@@ -84,7 +161,7 @@ export function Mine({ api = "attendance." }: { api?: string }) {
       <Loading error={error} loading={loading && !data} />
       {data && <>
         <h3>打卡紀錄</h3>
-        <Table rows={data.attendance} empty="這個月沒有打卡紀錄。" columns={[
+        <Table rows={allRecs} empty="這個月沒有打卡紀錄。" columns={[
           { key: "d", label: "日期", render: a => a.work_date.slice(5).replace("-", "/") },
           { key: "p", label: "", render: a => a.punch === "IN" ? "上班" : "下班" },
           { key: "t", label: "時間", render: a => a.punch_time.slice(0, 5) },
@@ -198,10 +275,9 @@ function Monthly() {
  * 這台設備：目前的對外 IP、設備識別碼，以及打卡會不會算辦公室。
  * 公司 IP 設定：管理者在公司網路的每台打卡電腦上按「設為公司 IP」「登記這台設備」即可。
  */
-function ThisDevice({ ip }: { ip: string }) {
+function ThisDevice({ ip, w }: { ip: string; w: { data: any; reload: () => void } }) {
   const lk = useLookups();
   const key = deviceKey();
-  const w = useLoad<any>(ip ? "attendance.whereAmI" : null, { ip, device_key: key }, [ip]);
   const { busy, run } = useAction();
   const [open, setOpen] = useState(false);
   const admin = lk.can("admin");

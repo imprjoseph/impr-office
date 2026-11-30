@@ -36,6 +36,18 @@ module.exports = (test, { assert }) => {
     assert.strictEqual(call('mgr', 'attendance.reviewTrips', { ids: [trip.record.id], approve: true }), 1);
   });
 
+  test('[考勤] 背景寫入：用按下打卡的時間（最多往前 5 分鐘），太早或未來的時間改用伺服器時間', ({ app, call }) => {
+    setup(app, call);
+    const now = Date.parse('2026-11-18T01:10:00Z');
+    at(app, new Date(now).toISOString());
+    const t = ms => app.nowParts_(new Date(ms)).time;
+    const office = { ip: '1.2.3.4', device_key: 'desk-1' };
+    assert.strictEqual(call('amy', 'attendance.punch', Object.assign({ punch: 'IN', client_at: now - 3 * 60e3 }, office)).record.punch_time, t(now - 3 * 60e3));
+    assert.strictEqual(call('hazel', 'attendance.punch', Object.assign({ punch: 'IN', client_at: now - 30 * 60e3 }, office)).record.punch_time, t(now));
+    assert.strictEqual(call('amy', 'attendance.punch', Object.assign({ punch: 'OUT', client_at: now + 10 * 60e3 }, office)).record.punch_time, t(now));
+    assert.strictEqual(call('amy', 'attendance.punch', Object.assign({ punch: 'OUT', client_at: 'abc' }, office)).record.punch_time, t(now));
+  });
+
   test('[考勤] 公司 IP 設定：考勤頁看得到目前 IP 與設備狀態；只有管理者能一鍵加 IP、登記設備；兩個都對才算辦公室', ({ call }) => {
     call('boss', 'people.sync');
     const key = 'dev-12345678-abcd';

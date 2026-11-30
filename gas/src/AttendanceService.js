@@ -22,8 +22,19 @@ const FLAG_LABELS = { LATE: '遲到', EARLY: '早退', UNAPPROVED_OT: '未申請
 let NOW_OVERRIDE_ = null;
 function setNowForTest_(iso) { NOW_OVERRIDE_ = iso; }
 function now_() { return NOW_OVERRIDE_ ? new Date(NOW_OVERRIDE_) : new Date(); }
-function nowParts_() {
-  const d = now_();
+// 畫面先顯示、背景才寫入：用同仁按下打卡的時間（client_at），但最多只往前認 5 分鐘、不認未來時間，
+// 避免改電腦時間灌水；超過就用伺服器收到的時間。
+const PUNCH_CLIENT_TOLERANCE_MS_ = 5 * 60 * 1000;
+function punchMoment_(clientAt) {
+  const now = now_();
+  const c = Number(clientAt);
+  if (isFinite(c) && c > 0 && c <= now.getTime() + 60 * 1000 && now.getTime() - c <= PUNCH_CLIENT_TOLERANCE_MS_) {
+    return new Date(Math.min(c, now.getTime()));
+  }
+  return now;
+}
+function nowParts_(at) {
+  const d = at || now_();
   const tz = Session.getScriptTimeZone();
   return { date: Utilities.formatDate(d, tz, 'yyyy-MM-dd'), time: Utilities.formatDate(d, tz, 'HH:mm:ss'), iso: d.toISOString() };
 }
@@ -34,7 +45,7 @@ const AttendanceService = {
    * input：{ punch, ip, device_key, location, reason, reason_note, lat, lng }
    */
   punch(input, ctx) {
-    const n = nowParts_();
+    const n = nowParts_(punchMoment_(input.client_at));
     const mode = judgeMode_(input.device_key, input.ip);
     const rec = {
       account: ctx.account, work_date: n.date, punch: input.punch, punch_time: n.time, mode,
@@ -477,7 +488,7 @@ function attendanceRoutes_() {
     'attendance.registerDevice': { roles: [ROLES.ADMIN], handler: (p, ctx) => registerDevice_(requireString_(p, 'device_key'), p.name, ctx) },
     'attendance.options': { roles: INTERNAL_ROLES_, handler: () => ({ tripReasons: TRIP_REASONS, leaveTypes: LEAVE_TYPES, flags: FLAG_LABELS }) },
     'attendance.punch': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
-      AttendanceService.punch(pickAllowed_(p, ['punch', 'ip', 'device_key', 'location', 'reason', 'reason_note', 'lat', 'lng'], '打卡'), ctx) },
+      AttendanceService.punch(pickAllowed_(p, ['punch', 'ip', 'device_key', 'location', 'reason', 'reason_note', 'lat', 'lng', 'client_at'], '打卡'), ctx) },
     'attendance.mine': { roles: INTERNAL_ROLES_, handler: (p, ctx) => AttendanceService.mine(requireString_(p, 'month'), ctx) },
     'attendance.applyLeave': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
       AttendanceService.applyLeave(pickAllowed_(p.record || {}, ['leave_type', 'start_date', 'start_time', 'end_date', 'end_time', 'reason'], '假單'), ctx) },
