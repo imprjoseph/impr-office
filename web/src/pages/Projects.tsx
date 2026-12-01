@@ -60,9 +60,19 @@ export function ProjectList() {
   const typed = (templates.data || []).filter(t => typesOf(t).includes(newType || "其他"));
   const [stage, setStage] = useState("進行中");
   const [q, setQ] = useState("");
+  // 年度與活動類型篩選，記在這台設備上
+  const [year, setYear] = useState(() => localStorage.getItem("impr_project_year") || "");
+  const [ptype, setPtype] = useState(() => localStorage.getItem("impr_project_type") || "");
+  const pickYear = (v: string) => { setYear(v); localStorage.setItem("impr_project_year", v); };
+  const pickType = (v: string) => { setPtype(v); localStorage.setItem("impr_project_type", v); };
+  const yearOf = (p: any) => String(p.start_date || p.created_at || "").slice(0, 4);
+  const years = [...new Set((data || []).map(yearOf).filter(Boolean))].sort().reverse();
+  const allTypes = useLoad<string[]>("project.types");
+  const types = [...new Set([...(allTypes.data || []), ...(data || []).map(p => p.project_type || "其他")])];
   const { busy, run } = useAction();
   const closed = ["活動完成", "結案中", "已結案", "暫停"];
   const rows = (data || []).filter(p => (stage === "全部" || (stage === "進行中" ? !closed.includes(p.stage) : closed.includes(p.stage))) &&
+    (!year || yearOf(p) === year) && (!ptype || (p.project_type || "其他") === ptype) &&
     (!q || (p.name + p.code + (p.client_name || "")).toLowerCase().includes(q.toLowerCase())));
   const create = async (values: any) => {
     const r = await run(() => call<any>("project.create", { record: values, applyTemplate }), "已建立專案");
@@ -82,13 +92,21 @@ export function ProjectList() {
       </>}>
       <div className="toolbar">
         <Tabs tabs={[["進行中", "進行中"], ["已結束", "已結束"], ["全部", "全部"]]} value={stage} onChange={setStage} />
+        <select className="btn" value={year} onChange={e => pickYear(e.target.value)} aria-label="年度">
+          <option value="">全部年度</option>
+          {(year && !years.includes(year) ? [year, ...years] : years).map(y => <option key={y} value={y}>{y} 年</option>)}
+        </select>
+        <select className="btn" value={ptype} onChange={e => pickType(e.target.value)} aria-label="活動類型">
+          <option value="">全部類型</option>
+          {(ptype && !types.includes(ptype) ? [ptype, ...types] : types).map(t => <option key={t} value={t}>{t}</option>)}
+        </select>
         <input type="search" placeholder="搜尋名稱、編號、客戶" value={q} onChange={e => setQ(e.target.value)} aria-label="搜尋專案" />
       </div>
       <Loading error={error} loading={loading && !data} />
       {data && view === "calendar" && <ProjectCalendar list={list} rows={rows} onAdd={date => setCreating({ start_date: date })} />}
       {data && view === "list" && <Table rows={rows} onRow={p => { location.hash = "#/projects/" + p.id; }} columns={[
         { key: "light", label: "燈號", render: p => p.light ? <Badge text={p.light} /> : "—" },
-        { key: "name", label: "專案", render: p => <><b>{p.name}</b><small className="muted block">{p.code}・{p.client_name || "—"}</small></> },
+        { key: "name", label: "專案", render: p => <><b>{p.name}</b><small className="muted block">{p.code}・{p.project_type || "其他"}・{p.client_name || "—"}</small></> },
         { key: "start_date", label: "活動日", render: p => shortDate(p.start_date) },
         { key: "pm", label: "PM", render: p => lk.nameOf(p.pm_account), hideSm: true },
         { key: "stage", label: "階段", hideSm: true },
