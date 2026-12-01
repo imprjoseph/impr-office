@@ -395,12 +395,15 @@ function webSources_(content) {
 // ---------------- 每日提醒與主管週報 ----------------
 
 /**
- * 每天早上由排程觸發：每人一封待辦摘要（逾期、卡關、即將到期、久未更新），
+ * 平日早上寄送：每人一封待辦摘要（逾期、卡關、即將到期、久未更新），
  * 加上自己保管、該保養的資材（逾期、7 天內到期、從沒保養過）。
  * 同一件工作提醒後隔 remind_cooldown_days 天才再提醒；逾期超過 escalate_overdue_days 天副本給主管。
  */
 function runDailyReminders() {
   const today = todayIso_();
+  // todayIso_ derives the calendar date in the Apps Script project timezone.
+  const weekday = new Date(today + 'T00:00:00Z').getUTCDay();
+  if (weekday === 0 || weekday === 6) return { sent: 0, tasks: 0, maintenance: 0 };
   const ctx = { account: 'system', role: ROLES.ADMIN };
   const people = indexBy_(repo_('people').findAll(), 'account');
   const open = indexBy_(repo_('projects').findWhere(p => PROJECT_CLOSED_STAGES_.indexOf(p.stage) === -1), 'id');
@@ -442,6 +445,7 @@ function runDailyReminders() {
     const worst = tasks.filter(t => t.light === '已逾期' && t.due_date && daysBetween_(t.due_date, today) >= escalate);
     const manager = person.manager_account && people[person.manager_account];
     MailApp.sendEmail({
+      name: 'IMPR 進度追蹤系統',
       to: person.email,
       cc: worst.length && manager && manager.email ? manager.email : undefined,
       subject: '【imPR】今日待辦提醒：' + [tasks.length ? tasks.length + ' 件工作' : '', maint.length ? maint.length + ' 項資材要保養' : ''].filter(Boolean).join('、') + '需要注意',
@@ -482,7 +486,7 @@ function runWeeklyReport() {
   return { recipients: to.length };
 }
 
-/** 從 Apps Script 編輯器手動執行一次：每天 08:30 寄提醒、每週五 17:00 寄週報。可重複執行。 */
+/** 從 Apps Script 編輯器手動執行一次：每天 08:30 檢查，平日才寄提醒；每週五 17:00 寄週報。可重複執行。 */
 function installTriggers() {
   ScriptApp.getProjectTriggers().forEach(t => {
     if (['runDailyReminders', 'runWeeklyReport'].indexOf(t.getHandlerFunction()) !== -1) ScriptApp.deleteTrigger(t);
