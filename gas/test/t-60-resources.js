@@ -1,12 +1,13 @@
 /** 資材、SOP、帳密、工時。 */
 module.exports = (test, { assert }) => {
   test('[資材] 整批資產：借用不能超過可借數量；歸還後釋出；逾期標示；總數不能少於借出數；中項要在清單內', ({ call, app }) => {
-    const item = call('hazel', 'inventory.create', { record: { name: '無線麥克風', category: '錄音設備', quantity: 4, unit: '支' } });
+    const item = call('hazel', 'inventory.create', { record: { name: '無線麥克風', category: '錄音與音響設備', quantity: 4, unit: '支' } });
     assert.strictEqual(item.kind, '資產');
     assert.throws(() => call('hazel', 'inventory.create', { record: { name: '沒分類的', quantity: 1 } }), /分類/);
     assert.throws(() => call('hazel', 'inventory.create', { record: { name: '亂分類', category: '外星設備', quantity: 1 } }), /不在清單內/);
-    assert.ok(call('hazel', 'inventory.options').categories.includes('展架'));
-    assert.strictEqual(app.mapInventoryCategory_('展示與輸出器材'), '展架');
+    assert.ok(call('hazel', 'inventory.options').categories.includes('展示與輸出器材'));
+    assert.strictEqual(app.mapInventoryCategory_('展示與輸出器材'), '展示與輸出器材');
+    assert.strictEqual(app.mapInventoryCategory_('展架'), '展示與輸出器材');
     assert.strictEqual(item.track_mode, '整批');
     const l = call('amy', 'loan.borrow', { record: { inventory_id: item.id, quantity: 3 } });
     assert.throws(() => call('hazel', 'loan.borrow', { record: { inventory_id: item.id, quantity: 2 } }), e => /只剩 1 支/.test(e.message));
@@ -17,8 +18,33 @@ module.exports = (test, { assert }) => {
     assert.throws(() => call('amy', 'loan.borrow', { record: { inventory_id: item.id, quantity: 1, due_date: '2000-01-01' } }), e => /歸還日/.test(e.message));
   });
 
+  test('[資材] 舊版簡稱自動換回原分類名稱：設定清單與已存資材都換、重複合併、自訂的保留；只跑一次', ({ app, properties }) => {
+    const settings = app.repo_('settings');
+    const inv = app.repo_('inventory');
+    let a, b;
+    app.withScriptLock_(() => {
+      const row = settings.findAll().find(s => s.key === 'inventory_categories');
+      if (row) settings.updateMany({ [row.id]: { value: '3C、錄音設備、音響設備、展架、自訂類、其他' } }, 'system');
+      else settings.insert({ key: 'inventory_categories', value: '3C、錄音設備、音響設備、展架、自訂類、其他' }, 'system');
+      a = inv.insert({ name: '舊筆電', kind: '資產', track_mode: '整批', category: '3C', quantity: 1 }, 'system');
+      b = inv.insert({ name: '自訂的東西', kind: '資產', track_mode: '整批', category: '自訂類', quantity: 1 }, 'system');
+    });
+    delete properties.INVENTORY_CATEGORY_NAMES;
+    app.ensureInventoryCategoryNames_();
+    assert.strictEqual(app.setting_('inventory_categories'), '電腦與周邊設備、錄音與音響設備、展示與輸出器材、自訂類、其他');
+    assert.strictEqual(inv.findById(a.id).category, '電腦與周邊設備');
+    assert.strictEqual(inv.findById(b.id).category, '自訂類');
+    // 之後管理者再加回簡稱也不會被改
+    app.withScriptLock_(() => {
+      const r2 = settings.findAll().find(s => s.key === 'inventory_categories');
+      settings.updateMany({ [r2.id]: { value: r2.value + '、3C' } }, 'system');
+    });
+    app.ensureInventoryCategoryNames_();
+    assert.ok(app.setting_('inventory_categories').endsWith('、3C'));
+  });
+
   test('[資材] 刪除：只有管理者、主管、保管人或建立者；借出中不能刪；逐台的單台一起刪', ({ call, app }) => {
-    let item = call('hazel', 'inventory.create', { record: { name: '攝影機', quantity: 2, unit: '台', category: '3C' } });
+    let item = call('hazel', 'inventory.create', { record: { name: '攝影機', quantity: 2, unit: '台', category: '電腦與周邊設備' } });
     item = call('hazel', 'inventory.setMode', { id: item.id, expectedUpdatedAt: item.updated_at, kind: '資產', track_mode: '逐台' });
     const units = call('hazel', 'inventory.units', { inventory_id: item.id });
     const loan = call('amy', 'loan.borrow', { record: { inventory_id: item.id, unit_ids: [units[0].id], due_date: '2099-01-01' } });
@@ -31,13 +57,13 @@ module.exports = (test, { assert }) => {
     assert.strictEqual(app.repo_('inventory_units').findWhere(u => u.inventory_id === item.id).length, 0);
     assert.strictEqual(call('hazel', 'loan.list').filter(l => l.inventory_id === item.id).length, 1);
     // 保管人可以刪自己保管的
-    const mine = call('hazel', 'inventory.create', { record: { name: '延長線', quantity: 5, category: '電力照明', manager_account: 'amy' } });
+    const mine = call('hazel', 'inventory.create', { record: { name: '延長線', quantity: 5, category: '電力與照明設備', manager_account: 'amy' } });
     call('amy', 'inventory.delete', { id: mine.id, expectedUpdatedAt: mine.updated_at });
   });
 
   test('[資材] 保養：勾選需保養才算狀態；依週期推下次保養日；逐台結果會改單台狀態；只有登記者或主管能改', ({ call, app }) => {
     const today = app.todayIso_();
-    let item = call('hazel', 'inventory.create', { record: { name: '投影機', quantity: 2, unit: '台', category: '投影簡報', needs_maintenance: true, maintenance_cycle_days: 90, maintenance_note: '清濾網' } });
+    let item = call('hazel', 'inventory.create', { record: { name: '投影機', quantity: 2, unit: '台', category: '簡報與投影設備', needs_maintenance: true, maintenance_cycle_days: 90, maintenance_note: '清濾網' } });
     const row = () => call('hazel', 'inventory.withStock').find(i => i.id === item.id);
     assert.strictEqual(row().maint_status, '未保養過');
     item = call('hazel', 'inventory.setMode', { id: item.id, expectedUpdatedAt: item.updated_at, kind: '資產', track_mode: '逐台' });
@@ -62,14 +88,14 @@ module.exports = (test, { assert }) => {
     assert.throws(() => call('hazel', 'maintenance.delete', { id: log.id, expectedUpdatedAt: log.updated_at }), /登記的人/);
     call('amy', 'maintenance.update', { id: log.id, expectedUpdatedAt: log.updated_at, patch: { note: '已叫修' } });
     // 沒勾需保養的不算保養狀態，但還是可以記維修
-    const plain = call('hazel', 'inventory.create', { record: { name: '延長線', quantity: 5, category: '電力照明' } });
+    const plain = call('hazel', 'inventory.create', { record: { name: '延長線', quantity: 5, category: '電力與照明設備' } });
     call('hazel', 'maintenance.add', { record: { inventory_id: plain.id, kind: '維修', content: '換插頭' } });
     assert.strictEqual(call('hazel', 'inventory.withStock').find(i => i.id === plain.id).maint_status, null);
     assert.throws(() => call('hazel', 'maintenance.add', { record: { inventory_id: plain.id, kind: '維修', content: 'x', unit_ids: ['u1'] } }), /不是逐台/);
   });
 
   test('[資材] 逐台資產：轉換時依數量建單台；借用要指定哪幾台；借出狀態只能由借還改；損壞歸還改維修；報廢不算總數', ({ call, app }) => {
-    let item = call('hazel', 'inventory.create', { record: { name: '華碩筆電', quantity: 3, unit: '台', category: '3C' } });
+    let item = call('hazel', 'inventory.create', { record: { name: '華碩筆電', quantity: 3, unit: '台', category: '電腦與周邊設備' } });
     item = call('hazel', 'inventory.setMode', { id: item.id, expectedUpdatedAt: item.updated_at, kind: '資產', track_mode: '逐台' });
     let units = call('hazel', 'inventory.units', { inventory_id: item.id });
     assert.deepStrictEqual(units.map(u => u.asset_tag), ['A-0001', 'A-0002', 'A-0003']);
@@ -101,7 +127,7 @@ module.exports = (test, { assert }) => {
   });
 
   test('[資材] 耗材：固定整批、不能借；入庫加、領用扣（不能扣到負）、盤點調差額；低於安全存量標示；庫存不能直接改', ({ call }) => {
-    const item = call('hazel', 'inventory.create', { record: { name: '識別證套', kind: '耗材', category: '報到設備', track_mode: '逐台', quantity: 100, unit: '個', safety_stock: 30 } });
+    const item = call('hazel', 'inventory.create', { record: { name: '識別證套', kind: '耗材', category: '報到與識別設備', track_mode: '逐台', quantity: 100, unit: '個', safety_stock: 30 } });
     assert.strictEqual(item.track_mode, '整批');
     assert.throws(() => call('amy', 'loan.borrow', { record: { inventory_id: item.id, quantity: 1 } }), /領用/);
     call('amy', 'stock.move', { record: { inventory_id: item.id, kind: '領用', quantity: 80, project_id: null } });
@@ -134,11 +160,11 @@ module.exports = (test, { assert }) => {
   });
 
   test('[資材] 編號自動給、不能重複；照片只收壓縮小圖，列表不帶照片、另外讀', ({ call }) => {
-    const a = call('hazel', 'inventory.create', { record: { name: '易拉展', category: '展架', quantity: 2, location: '倉庫 B 第 2 層' } });
+    const a = call('hazel', 'inventory.create', { record: { name: '易拉展', category: '展示與輸出器材', quantity: 2, location: '倉庫 B 第 2 層' } });
     assert.strictEqual(a.code, 'R-0001');
-    const b = call('hazel', 'inventory.create', { record: { name: 'X 展架', category: '展架', quantity: 3 } });
+    const b = call('hazel', 'inventory.create', { record: { name: 'X 展架', category: '展示與輸出器材', quantity: 3 } });
     assert.strictEqual(b.code, 'R-0002');
-    assert.throws(() => call('hazel', 'inventory.create', { record: { name: '重複編號', category: '展架', code: 'r-0001' } }), /已經給「易拉展」用了/);
+    assert.throws(() => call('hazel', 'inventory.create', { record: { name: '重複編號', category: '展示與輸出器材', code: 'r-0001' } }), /已經給「易拉展」用了/);
     const photo = 'data:image/jpeg;base64,' + 'A'.repeat(2000);
     call('hazel', 'inventory.update', { id: a.id, expectedUpdatedAt: a.updated_at, patch: { photo } });
     assert.throws(() => call('hazel', 'inventory.update', { id: b.id, expectedUpdatedAt: b.updated_at, patch: { photo: 'http://x/y.jpg' } }), /照片格式/);

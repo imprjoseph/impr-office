@@ -21,17 +21,40 @@ function inventoryCategories_() {
   return String(setting_('inventory_categories') || '').split(/[,、，\n]/).map(x => x.trim()).filter(Boolean);
 }
 
-// 舊物資系統的分類 → 新的中項
-const OLD_INVENTORY_CATEGORY_MAP_ = {
-  '電腦與周邊設備': '3C', '攝影與錄影設備': '攝影器材', '錄音與音響設備': '錄音設備', '簡報與投影設備': '投影簡報',
-  '影音轉接與訊號設備': '影音轉接', '網路與通訊設備': '通訊設備', '電力與照明設備': '電力照明', '展示與輸出器材': '展架',
-  '測量與場勘工具': '工具', '報到與識別設備': '報到設備', '現場執行與管控設備': '現場用品',
+// 中項沿用舊物資系統的分類名稱。早期版本曾改成簡稱，這裡把簡稱換回原名（設定清單與已存的資材都換）。
+const SHORT_INVENTORY_CATEGORY_MAP_ = {
+  '3C': '電腦與周邊設備', '攝影器材': '攝影與錄影設備', '錄音設備': '錄音與音響設備', '音響設備': '錄音與音響設備',
+  '投影簡報': '簡報與投影設備', '影音轉接': '影音轉接與訊號設備', '通訊設備': '網路與通訊設備', '電力照明': '電力與照明設備',
+  '展架': '展示與輸出器材', '工具': '測量與場勘工具', '報到設備': '報到與識別設備', '現場用品': '現場執行與管控設備',
 };
+const INVENTORY_CATEGORY_NAMES_VERSION_ = '2';
 
 function mapInventoryCategory_(v) {
   const s = String(v || '').trim();
   if (!s) return null;
-  return OLD_INVENTORY_CATEGORY_MAP_[s] || s;
+  return SHORT_INVENTORY_CATEGORY_MAP_[s] || s;
+}
+
+/** 只跑一次：設定裡的中項清單與資材的中項，簡稱換回舊系統的名稱（重複的合併，管理者自己加的不動）。 */
+function ensureInventoryCategoryNames_() {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('INVENTORY_CATEGORY_NAMES') === INVENTORY_CATEGORY_NAMES_VERSION_) return;
+  withScriptLock_(() => {
+    const row = repo_('settings').findAll().find(s => s.key === 'inventory_categories');
+    if (row && row.value) {
+      const names = [];
+      String(row.value).split(/[,、，\n]/).map(mapInventoryCategory_).filter(Boolean).forEach(n => { if (names.indexOf(n) === -1) names.push(n); });
+      const value = names.join('、');
+      if (value !== row.value) repo_('settings').updateMany({ [row.id]: { value } }, 'system');
+    }
+    const patches = {};
+    repo_('inventory').findAll().forEach(it => {
+      const to = mapInventoryCategory_(it.category);
+      if (to && to !== it.category) patches[it.id] = { category: to };
+    });
+    if (Object.keys(patches).length) repo_('inventory').updateMany(patches, 'system');
+  });
+  props.setProperty('INVENTORY_CATEGORY_NAMES', INVENTORY_CATEGORY_NAMES_VERSION_);
 }
 
 const INVENTORY_FIELDS_ = ['code', 'name', 'kind', 'track_mode', 'category', 'spec', 'quantity', 'unit', 'safety_stock', 'location',

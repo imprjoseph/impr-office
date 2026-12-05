@@ -18,7 +18,7 @@ const DEFAULT_SETTINGS_ = [
   ['ot_unit_hours', '0.5', '加班時數計算單位（小時，無條件捨去）'],
   ['office_ips', '', '辦公室對外 IP，多個用逗號分隔；IP 與登記設備都符合才算辦公室打卡'],
   ['openai_image_model', 'gpt-image-1', 'AI 平面設計用的 OpenAI GPT 生圖模型名稱；OpenAI 推出新版時改這裡'],
-  ['inventory_categories', '3C、錄音設備、音響設備、攝影器材、投影簡報、影音轉接、通訊設備、電力照明、展架、儀式、工具、報到設備、現場用品、文具、印刷耗材、電池、包材、清潔用品、其他',
+  ['inventory_categories', '電腦與周邊設備、攝影與錄影設備、錄音與音響設備、簡報與投影設備、影音轉接與訊號設備、網路與通訊設備、電力與照明設備、展示與輸出器材、測量與場勘工具、報到與識別設備、現場執行與管控設備、儀式、文具、印刷耗材、電池、包材、清潔用品、其他',
     '資材的中項分類（用頓號分隔）；資產、耗材共用這份清單，要新增或改名直接改這裡'],
   ['quote_markup', '0', '報價參考沒填「對客戶報價」時，用成本加成多少當參考報價（0.3 = 加 30%；0 = 不自動加成）'],
   ['ai_text_provider', 'deepseek', '文字類 AI（文件、會議整理、摘要、設計文案）用哪家：deepseek 或 claude；生圖固定用 GPT'],
@@ -76,10 +76,11 @@ function ensureTemplateSeed_() {
 function ensureSchema_() {
   const props = PropertiesService.getScriptProperties();
   const signature = schemaSignature_();
-  if (props.getProperty('SCHEMA_SIGNATURE') === signature) { ensureTemplateSeed_(); return false; }
+  if (props.getProperty('SCHEMA_SIGNATURE') === signature) { ensureTemplateSeed_(); ensureInventoryCategoryNames_(); return false; }
   // 升級時補欄位，也補新加入的設定值（只補沒有的，不動管理者改過的）
   withScriptLock_(() => { setupSheets(); seedSettings_(); });
   props.setProperty('SCHEMA_SIGNATURE', signature);
+  ensureInventoryCategoryNames_();
   return true;
 }
 

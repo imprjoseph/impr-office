@@ -90,9 +90,9 @@ module.exports = (test, { assert }) => {
   });
   test('[提醒] 每日提醒：保管的資材該保養也寄給保管人；冷卻期內不重寄；沒保管人不寄', ({ app, call, mails }) => {
     call('boss', 'people.sync');
-    call('hazel', 'inventory.create', { record: { name: '投影機', code: 'P-1', quantity: 1, category: '投影簡報', manager_account: 'amy', needs_maintenance: true, maintenance_cycle_days: 30, maintenance_note: '清濾網' } });
-    call('hazel', 'inventory.create', { record: { name: '無人保管', quantity: 1, category: '投影簡報', needs_maintenance: true } });
-    const ok = call('hazel', 'inventory.create', { record: { name: '剛保養', quantity: 1, category: '投影簡報', manager_account: 'amy', needs_maintenance: true, maintenance_cycle_days: 30 } });
+    call('hazel', 'inventory.create', { record: { name: '投影機', code: 'P-1', quantity: 1, category: '簡報與投影設備', manager_account: 'amy', needs_maintenance: true, maintenance_cycle_days: 30, maintenance_note: '清濾網' } });
+    call('hazel', 'inventory.create', { record: { name: '無人保管', quantity: 1, category: '簡報與投影設備', needs_maintenance: true } });
+    const ok = call('hazel', 'inventory.create', { record: { name: '剛保養', quantity: 1, category: '簡報與投影設備', manager_account: 'amy', needs_maintenance: true, maintenance_cycle_days: 30 } });
     call('amy', 'maintenance.add', { record: { inventory_id: ok.id, kind: '定期保養', content: '清潔' } });
     const r = app.runDailyReminders();
     assert.deepStrictEqual([r.sent, r.maintenance], [1, 1]);

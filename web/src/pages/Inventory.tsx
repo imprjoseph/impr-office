@@ -63,7 +63,7 @@ const STATUS_FILTERS: [string, string, (i: any) => boolean][] = [
   ["nokeeper", "未指定保管人", i => !i.manager_account],
 ];
 
-/** 資材總檔：大項（資產／耗材）→ 中項（文具、3C、展架…）分組；狀態、保管人另外篩選。 */
+/** 資材總檔：大項（資產／耗材）→ 中項（電腦與周邊設備、展示與輸出器材、文具…）分組；狀態、保管人另外篩選。 */
 function Master({ items, categories, onEdit, onBorrow, onUnits, onStock, onMaint }: { items: any; categories: string[]; onEdit: (i: any) => void; onBorrow: (i: any) => void; onUnits: (i: any) => void; onStock: (i: any, kind: string) => void; onMaint: (i: any) => void }) {
   const lk = useLookups();
   const [kind, setKind] = useState("全部");
@@ -197,7 +197,7 @@ function ItemFormInner({ item, opts, onClose, onSaved, onMaint }: { item: any | 
       { name: "kind", label: "大項", type: "select", options: opts.kinds, required: true, hint: "資產：用完要歸還；耗材：用掉就沒了" } as Field,
       ...(!consumable ? [{ name: "track_mode", label: "管理方式", type: "select", options: opts.modes, required: true, hint: "逐台：每台有財產編號（筆電、攝影機）；整批：只記數量（延長線、對講機）" } as Field] : []),
     ] : []),
-    { name: "category", label: "中項（文具、3C、展架…）", type: "select", options: Array.from(new Set<string>((opts.categories as string[] || []).concat(item?.category ? [String(item.category)] : []))), required: true, hint: "清單由管理者在系統設定的 inventory_categories 增修" },
+    { name: "category", label: "中項（電腦與周邊設備、展示與輸出器材、文具…）", type: "select", options: Array.from(new Set<string>((opts.categories as string[] || []).concat(item?.category ? [String(item.category)] : []))), required: true, hint: "清單由管理者在系統設定的 inventory_categories 增修" },
     { name: "spec", label: "規格／型號" },
     { name: "unit", label: "單位（台、支、個…）" },
     ...(consumable
