@@ -122,7 +122,10 @@ const TABLES = {
     'receipt_date:date, receipt_no, receipt_url, payee, supplier_id, status!, submitted_at:dt, ' +
     'approver_account, approved_at:dt, review_note, paid_by, paid_at:dt, pay_note, ' +
     // 付款對象名稱（清單沒有的廠商申請時直接填，會自動加進供應商）與匯款資料；公司卡支付時不用填
-    'payee_name, payee_bank') },
+    'payee_name, payee_bank, ' +
+    // 明細（JSON）：每列 專案／項目／數量／單價／總額／說明／支付方式（誰）／憑證；alloc 是這列分攤到哪些專案。
+    // 有明細時表頭的 amount、project_id、category 都由明細推導（見 ExpenseService.normalize_）
+    'items') },
 
   // ---- 考勤 ----
   // punch：IN 上班 / OUT 下班；punch_time 是台北時間 HH:mm:ss，遲到早退以它判斷。

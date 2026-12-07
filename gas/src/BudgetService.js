@@ -95,7 +95,7 @@ const BudgetService = {
   forProject(projectId) {
     const project = repo_('projects').findById(projectId) || {};
     const lines = sortBy_(repo_('budget_lines').findWhere(l => l.project_id === projectId), 'created_at');
-    const allExpenses = repo_('expense_claims').findWhere(e => e.project_id === projectId);
+    const allExpenses = allExpenseShares_(e => e.project_id === projectId);
     const claimedByLine = {};
     allExpenses.filter(e => CLAIMED_EXPENSE_STATUSES_.indexOf(e.status) !== -1 && e.budget_line_id).forEach(e => {
       claimedByLine[e.budget_line_id] = (claimedByLine[e.budget_line_id] || 0) + (Number(e.amount) || 0);
@@ -265,7 +265,7 @@ const BudgetService = {
       const snapshot = loadCurrentForWrite_(repo, id, expected);
       assertCanEditBudget_(snapshot.record.project_id, ctx);
       assertQuoteEditable_(snapshot.record.project_id, null);
-      const linked = repo_('expense_claims').findWhere(e => e.budget_line_id === id);
+      const linked = allExpenseShares_(e => e.budget_line_id === id);
       if (linked.length) throw new AppError(ERROR_CODES.VALIDATION, '這個科目有 ' + linked.length + ' 筆費用掛著，不能刪除');
       repo.markDeleted(snapshot, ctx.account);
       this.recalc(snapshot.record.project_id, ctx.account);
@@ -304,7 +304,8 @@ function assertCanEditBudget_(projectId, ctx) {
 
 /** 計入專案成本的費用：已核准或已付款。草稿、送審中、退回都還不算。 */
 function countedExpenses_(projectId) {
-  return repo_('expense_claims').findWhere(e => e.project_id === projectId &&
+  // 以分攤份計：一筆請款分攤給多個專案時，每個專案只算它分到的金額
+  return allExpenseShares_(e => e.project_id === projectId &&
     (e.status === EXPENSE_STATUS.APPROVED || e.status === EXPENSE_STATUS.PAID));
 }
 

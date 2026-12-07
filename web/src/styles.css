@@ -204,3 +204,35 @@ tr.pending td { opacity: .55; }
 .cal-undated .cal-item { width: auto; }
 @media (max-width: 720px) { .cal-item { font-size: .7rem; padding: 1px 3px; } .cal { grid-template-rows: auto !important; } .cal-day { min-height: 70px; } }
 .punch-done { margin-top: 8px; padding: 6px 12px; }
+
+/* 請款明細表 */
+.exp-h { margin: 16px 0 6px; }
+.exp-items { margin: 10px 0; }
+.exp-items th, .exp-items td { padding: 6px 6px; font-size: .9rem; }
+.exp-edit input, .exp-edit select { width: 100%; min-width: 0; }
+.exp-edit .sub { margin-top: 4px; font-size: .82rem; }
+.exp-edit .w-proj { min-width: 170px; }
+.exp-edit .w-item { min-width: 110px; }
+.exp-edit .w-num { width: 64px; }
+.exp-edit .w-price { width: 92px; }
+.exp-edit .w-note { min-width: 150px; }
+.exp-edit .w-pay { min-width: 110px; }
+.exp-edit .w-voucher { min-width: 120px; }
+.exp-edit .x { font-size: 1.2rem; padding: 4px; }
+.exp-edit .x:disabled { opacity: .25; cursor: default; }
+.exp-split td { background: #f7faf8; }
+.exp-alloc { display: grid; gap: 6px; }
+.exp-alloc-row { display: grid; grid-template-columns: minmax(160px, 2fr) minmax(140px, 2fr) 110px 52px 28px; gap: 6px; align-items: center; }
+.exp-alloc-foot { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.error-text { color: var(--red); font-weight: 600; }
+.exp-add { margin-bottom: 8px; }
+.exp-vendor { margin: 10px 0; }
+.exp-summary { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 20px; background: #fafbf9; border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 14px; margin-top: 10px; }
+.exp-summary h4 { margin: 0 0 4px; font-size: .85rem; color: var(--muted); }
+.exp-summary p { display: flex; justify-content: space-between; gap: 10px; margin: 3px 0; }
+.exp-total { grid-column: 1 / -1; display: flex; justify-content: space-between; border-top: 1px solid var(--line); padding-top: 6px; font-size: 1.05rem; }
+.modal.wide:has(.exp-edit) { width: min(1180px, 100%); }
+@media (max-width: 720px) {
+  .exp-summary { grid-template-columns: 1fr; }
+  .exp-alloc-row { grid-template-columns: 1fr 1fr; }
+}

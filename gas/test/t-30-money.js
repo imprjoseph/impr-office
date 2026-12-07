@@ -154,4 +154,36 @@ module.exports = (test, { assert }) => {
     assert.throws(() => call('mgr', 'expense.pay', { id: a3.id, expectedUpdatedAt: a3.updated_at }), e => e.code === 'FORBIDDEN_ERROR');
     assert.throws(() => call('amy', 'expense.create', { record: { category: '交通', description: 'x', amount: 0 } }), e => /大於 0/.test(e.message));
   });
+
+  test('[請款明細] 多列明細：數量×單價；一列分攤到兩個專案，各自只計分到的金額；PM 可指定分攤份的科目', ({ call }) => {
+    const { project, line } = setup(call);
+    const { project: p2 } = call('hazel', 'project.create', { record: { name: '論壇' } });
+    const items = [
+      { project_id: project.id, budget_line_id: line.id, item: '場勘計程車', quantity: 2, unit_price: 250, note: '來回', pay_method: '同仁代墊', voucher_type: '收據', voucher_no: 'R001' },
+      { item: '共用會議室', quantity: 1, unit_price: 9000, pay_method: '公司刷卡', voucher_type: '發票', voucher_no: 'AB12345678',
+        alloc: [{ project_id: project.id, amount: 6000 }, { project_id: p2.id, amount: 3000 }] },
+    ];
+    const d = call('amy', 'expense.create', { record: { description: '11 月場勘', items } });
+    assert.strictEqual(d.amount, 9500);
+    assert.strictEqual(d.project_id, null, '多專案時表頭不掛單一專案');
+    assert.strictEqual(JSON.parse(d.items)[0].payer_account, 'amy', '同仁代墊預設是申請人');
+    assert.throws(() => call('amy', 'expense.create', { record: { items: [{ item: 'x', quantity: 1, unit_price: 100, alloc: [{ project_id: project.id, amount: 30 }, { project_id: p2.id, amount: 30 }] }] } }), /不等於總額/);
+    assert.throws(() => call('amy', 'expense.create', { record: { items: [{ item: 'x', quantity: 1, unit_price: 100, pay_method: '刷卡' }] } }), /支付方式/);
+    const noVoucher = call('amy', 'expense.create', { record: { items: [{ item: 'x', quantity: 1, unit_price: 100 }] } });
+    assert.throws(() => call('amy', 'expense.submit', { id: noVoucher.id, expectedUpdatedAt: noVoucher.updated_at }), /憑證/);
+    const s = call('amy', 'expense.submit', { id: d.id, expectedUpdatedAt: d.updated_at });
+    call('mgr', 'expense.approve', { id: s.id, expectedUpdatedAt: s.updated_at });
+    const b1 = call('hazel', 'budget.get', { project_id: project.id });
+    assert.strictEqual(b1.lines[0].expense_actual, 500);
+    assert.strictEqual(b1.expenses.reduce((t, e) => t + e.amount, 0), 6500);
+    const b2 = call('hazel', 'budget.get', { project_id: p2.id });
+    assert.strictEqual(b2.expenses.length, 1);
+    assert.strictEqual(b2.expenses[0].amount, 3000);
+    // 第一個專案的會議室分攤份指定科目
+    const share = b1.expenses.find(e => e.amount === 6000);
+    call('hazel', 'expense.setBudgetLine', { id: share.id, budget_line_id: line.id });
+    assert.strictEqual(call('hazel', 'budget.get', { project_id: project.id }).lines[0].expense_actual, 6500);
+    assert.throws(() => call('hazel', 'budget.deleteLine', { id: line.id, expectedUpdatedAt: call('hazel', 'budget.get', { project_id: project.id }).lines[0].updated_at }), /費用掛著/);
+    assert.throws(() => call('hazel', 'project.delete', { id: p2.id, expectedUpdatedAt: call('hazel', 'project.get', { id: p2.id }).project.updated_at }), /報帳/);
+  });
 };

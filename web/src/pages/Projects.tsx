@@ -558,7 +558,7 @@ function Budget({ project, reload }: { project: any; reload: () => void }) {
         <Table rows={[...b.data.pendingExpenses, ...b.data.expenses]} columns={[
           { key: "description", label: "內容", render: e => <><b>{e.description}</b><small className="muted block">{e.category}・{lk.nameOf(e.claimant_account)}{e.receipt_date ? "・" + shortDate(e.receipt_date) : ""}</small></> },
           { key: "status", label: "狀態", render: e => <span className="quote-list"><Badge text={e.status === "submitted" ? "待主管核准" : e.status === "paid" ? "已付款" : "已核准"} tone={e.status === "submitted" ? "yellow" : "green"} />{overBadge(e)}</span> },
-          { key: "amount", label: "金額", num: true, render: e => money(e.amount) },
+          { key: "amount", label: "金額", num: true, render: e => <>{money(e.amount)}{e.shared && <small className="muted block">分攤自 {money(e.share_of)}</small>}</> },
           { key: "line", label: "對沖項目", render: e => (
             <select value={e.budget_line_id || ""} disabled={busy} aria-label="對沖項目"
               onChange={async ev => { const r = await run(() => call("expense.setBudgetLine", { id: e.id, budget_line_id: ev.target.value || null }), "已更新對沖項目，毛利已重算"); if (r) done(); }}>

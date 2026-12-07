@@ -106,7 +106,8 @@ const ProjectService = {
         throw new AppError(ERROR_CODES.FORBIDDEN, '只有管理者、主管或這個專案的 PM 可以刪除專案');
       }
       const blockers = [];
-      const expenses = repo_('expense_claims').findWhere(e => e.project_id === id && ['draft', 'rejected'].indexOf(e.status) === -1);
+      const expenses = allExpenseShares_(e => e.project_id === id && ['draft', 'rejected'].indexOf(e.status) === -1)
+        .map(e => e.claim_id || e.id).filter((x, i, arr) => arr.indexOf(x) === i);
       if (expenses.length) blockers.push(expenses.length + ' 筆已送出的報帳');
       const dispatch = repo_('dispatch_assignments').findWhere(a => a.project_id === id && a.status === ASSIGNMENT_STATUS.ACTIVE);
       if (dispatch.length) blockers.push(dispatch.length + ' 筆派遣排班（請先取消排班）');
