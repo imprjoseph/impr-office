@@ -125,7 +125,9 @@ const TABLES = {
     'payee_name, payee_bank, ' +
     // 明細（JSON）：每列 專案／項目／數量／單價／總額／說明／支付方式（誰）／憑證；alloc 是這列分攤到哪些專案。
     // 有明細時表頭的 amount、project_id、category 都由明細推導（見 ExpenseService.normalize_）
-    'items') },
+    'items, ' +
+    // 請款日期（申請人填，預設建立當天）；暫借款列的暫支日期存在明細的 advance_date
+    'claim_date:date') },
 
   // ---- 考勤 ----
   // punch：IN 上班 / OUT 下班；punch_time 是台北時間 HH:mm:ss，遲到早退以它判斷。

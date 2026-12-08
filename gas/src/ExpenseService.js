@@ -9,7 +9,7 @@ const EXPENSE_STATUS = {
 };
 const EXPENSE_LABELS_ = { draft: '草稿', submitted: '待主管核准', approved: '待付款', paid: '已付款', rejected: '已退回' };
 const EXPENSE_FIELDS_ = ['project_id', 'budget_line_id', 'dept', 'category', 'description', 'amount', 'receipt_date',
-  'receipt_no', 'receipt_url', 'payee', 'supplier_id', 'payee_name', 'payee_bank', 'items'];
+  'receipt_no', 'receipt_url', 'payee', 'supplier_id', 'payee_name', 'payee_bank', 'items', 'claim_date'];
 // 舊版（單筆）付款方式：代墊（付給申請人）、付給廠商、公司卡支付。舊資料照常讀得到。
 const EXPENSE_PAYEES_ = ['代墊（付給我）', '付給廠商', '公司卡支付'];
 // 明細列的支付方式：同仁代墊、暫借款都要指定是哪位同仁；付給廠商用表頭的廠商與匯款資料。
@@ -24,7 +24,7 @@ const ExpenseService = {
     return withScriptLock_(() => {
       const record = normalizeExpense_(data, ctx.account);
       assertExpense_(record);
-      return repo_('expense_claims').insert(Object.assign({ receipt_date: todayIso_() }, record,
+      return repo_('expense_claims').insert(Object.assign({ receipt_date: todayIso_(), claim_date: todayIso_() }, record,
         { claimant_account: ctx.account, dept: data.dept || ctx.dept || null, status: EXPENSE_STATUS.DRAFT }), ctx.account);
     });
   },
@@ -58,6 +58,7 @@ const ExpenseService = {
           throw new AppError(ERROR_CODES.VALIDATION, '第 ' + (i + 1) + ' 列「' + it.pay_method + '」請選是哪位同仁');
         }
         if (!it.voucher_type) throw new AppError(ERROR_CODES.VALIDATION, '第 ' + (i + 1) + ' 列請選憑證（發票、收據…）');
+        if (it.pay_method === '暫借款' && !it.advance_date) throw new AppError(ERROR_CODES.VALIDATION, '第 ' + (i + 1) + ' 列「暫借款」請填暫支日期');
       });
       const vendor = items ? items.some(it => it.pay_method === '付給廠商') : isVendorPayee_(e.payee);
       if (vendor && !e.supplier_id && !e.payee_name) throw new AppError(ERROR_CODES.VALIDATION, '付給廠商請選廠商，或填付款對象名稱');
@@ -218,6 +219,8 @@ function normalizeExpense_(data, claimant) {
     if (EXPENSE_PAY_METHODS_.indexOf(payMethod) === -1) throw new AppError(ERROR_CODES.VALIDATION, label + '支付方式只能是：' + EXPENSE_PAY_METHODS_.join('、'));
     if (r.voucher_type && EXPENSE_VOUCHERS_.indexOf(r.voucher_type) === -1) throw new AppError(ERROR_CODES.VALIDATION, label + '憑證只能是：' + EXPENSE_VOUCHERS_.join('、'));
     const person = EXPENSE_PERSON_METHODS_.indexOf(payMethod) !== -1;
+    const advanceDate = payMethod === '暫借款' && r.advance_date ? String(r.advance_date).slice(0, 10) : null;
+    if (advanceDate && !/^\d{4}-\d{2}-\d{2}$/.test(advanceDate)) throw new AppError(ERROR_CODES.VALIDATION, label + '暫支日期格式錯誤');
     // 分攤：沒填就整列算給 project_id
     let alloc = (Array.isArray(r.alloc) ? r.alloc : []).filter(a => a && (a.project_id || num(a.amount)));
     if (!alloc.length) alloc = r.project_id ? [{ project_id: r.project_id, budget_line_id: r.budget_line_id || null, amount }] : [];
@@ -235,7 +238,7 @@ function normalizeExpense_(data, claimant) {
     return {
       item: String(r.item).trim(), quantity, unit_price: unitPrice, unit: r.unit || null, amount,
       note: r.note ? String(r.note).trim() : null,
-      pay_method: payMethod, payer_account: person ? (r.payer_account || claimant || null) : null,
+      pay_method: payMethod, payer_account: person ? (r.payer_account || claimant || null) : null, advance_date: advanceDate,
       voucher_type: r.voucher_type || null, voucher_no: r.voucher_no ? String(r.voucher_no).trim() : null,
       project_id: alloc.length === 1 ? alloc[0].project_id : null, alloc,
     };

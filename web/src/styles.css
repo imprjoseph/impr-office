@@ -272,3 +272,6 @@ tr.pending td { opacity: .55; }
   .grid-edit .calc { text-align: left; }
 }
 .right { text-align: right; }
+.exp-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0 10px; }
+.exp-filter label { display: inline-flex; align-items: center; gap: 6px; }
+.exp-filter input[type=date] { padding: 5px 8px; }

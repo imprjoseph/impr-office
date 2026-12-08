@@ -186,4 +186,20 @@ module.exports = (test, { assert }) => {
     assert.throws(() => call('hazel', 'budget.deleteLine', { id: line.id, expectedUpdatedAt: call('hazel', 'budget.get', { project_id: project.id }).lines[0].updated_at }), /費用掛著/);
     assert.throws(() => call('hazel', 'project.delete', { id: p2.id, expectedUpdatedAt: call('hazel', 'project.get', { id: p2.id }).project.updated_at }), /報帳/);
   });
+
+  test('[請款日期] 新增預設今天、可改；暫借款列要填暫支日期才能送出；其他支付方式不存暫支日期', ({ call }) => {
+    const d = call('amy', 'expense.create', { record: { items: [
+      { item: '場地訂金', quantity: 1, unit_price: 5000, pay_method: '暫借款', voucher_type: '收據' },
+      { item: '計程車', quantity: 1, unit_price: 300, pay_method: '同仁代墊', voucher_type: '收據', advance_date: '2026-11-01' },
+    ] } });
+    assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(String(d.claim_date).slice(0, 10)), '預設有請款日期');
+    assert.strictEqual(JSON.parse(d.items)[1].advance_date, null, '不是暫借款就不存暫支日期');
+    assert.throws(() => call('amy', 'expense.submit', { id: d.id, expectedUpdatedAt: d.updated_at }), /暫支日期/);
+    const items = JSON.parse(d.items); items[0].advance_date = '2026-11-20';
+    const u = call('amy', 'expense.update', { id: d.id, expectedUpdatedAt: d.updated_at, patch: { items, claim_date: '2026-12-01' } });
+    assert.strictEqual(String(u.claim_date).slice(0, 10), '2026-12-01');
+    assert.strictEqual(JSON.parse(u.items)[0].advance_date, '2026-11-20');
+    const s = call('amy', 'expense.submit', { id: u.id, expectedUpdatedAt: u.updated_at });
+    assert.strictEqual(s.status, 'submitted');
+  });
 };

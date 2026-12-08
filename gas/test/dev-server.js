@@ -48,7 +48,7 @@ call('amy', 'expense.submit', { id: e1.id, expectedUpdatedAt: e1.updated_at });
     { project_id: a.id, item: '交通', quantity: 2, unit_price: 340, note: '場勘計程車來回', pay_method: '同仁代墊', voucher_type: '收據', voucher_no: 'R-0123' },
     { item: '場地', quantity: 1, unit_price: 9000, note: '兩案共用會議室', pay_method: '公司刷卡', voucher_type: '發票', voucher_no: 'AB12345678',
       alloc: [{ project_id: a.id, amount: 6000 }, { project_id: b.id, amount: 3000 }] },
-    { project_id: b.id, item: '餐費', quantity: 12, unit_price: 120, note: '籌備會便當', pay_method: '暫借款', payer_account: 'hazel', voucher_type: '發票', voucher_no: 'CD87654321' },
+    { project_id: b.id, item: '餐費', quantity: 12, unit_price: 120, note: '籌備會便當', pay_method: '暫借款', payer_account: 'hazel', advance_date: '2026-11-25', voucher_type: '發票', voucher_no: 'CD87654321' },
   ] } });
   call('amy', 'expense.submit', { id: e3.id, expectedUpdatedAt: e3.updated_at }); }
 call('hazel', 'tender.create', { record: { title: '2027 防詐宣導整合行銷', agency: '電信協會', budget_amount: 2400000, deadline_date: day(9), opening_date: day(12) } });
