@@ -43,6 +43,34 @@ module.exports = (test, { assert }) => {
     assert.ok(app.setting_('inventory_categories').endsWith('、3C'));
   });
 
+  test('[資材] 表格批次：一次新增多項（同名擋下、整批不寫入）；一次借多項（加總超過可借擋下、逐台要勾）', ({ call }) => {
+    assert.throws(() => call('hazel', 'inventory.createMany', { records: [
+      { name: '延長線', category: '電力與照明設備', quantity: 5 }, { name: '延 長線', category: '電力與照明設備', quantity: 1 }] }), /第 2 列.*同名/);
+    assert.throws(() => call('hazel', 'inventory.createMany', { records: [
+      { name: '延長線', category: '電力與照明設備', quantity: 5 }, { name: '亂', category: '外星', quantity: 1 }] }), /第 2 列：中項分類/);
+    assert.strictEqual(call('hazel', 'inventory.withStock').length, 0);
+    const made = call('hazel', 'inventory.createMany', { records: [
+      { name: '延長線', category: '電力與照明設備', quantity: 5, unit: '條' },
+      { name: '對講機', category: '網路與通訊設備', quantity: 4, unit: '支' },
+      { name: '名牌套', kind: '耗材', category: '報到與識別設備', quantity: 100, unit: '個' }] });
+    assert.strictEqual(made.length, 3);
+    let cam = call('hazel', 'inventory.create', { record: { name: '相機', category: '攝影與錄影設備', quantity: 2, unit: '台' } });
+    cam = call('hazel', 'inventory.setMode', { id: cam.id, expectedUpdatedAt: cam.updated_at, kind: '資產', track_mode: '逐台' });
+    const units = call('hazel', 'inventory.units', { inventory_id: cam.id });
+    const [ext, radio, tags] = made;
+    assert.throws(() => call('amy', 'loan.borrowMany', { header: {}, lines: [
+      { inventory_id: ext.id, quantity: 3 }, { inventory_id: ext.id, quantity: 3 }] }), /第 2 列.*只剩 5/);
+    assert.throws(() => call('amy', 'loan.borrowMany', { header: {}, lines: [{ inventory_id: tags.id, quantity: 1 }] }), /耗材/);
+    assert.throws(() => call('amy', 'loan.borrowMany', { header: {}, lines: [{ inventory_id: cam.id }] }), /哪幾台/);
+    const loans = call('amy', 'loan.borrowMany', { header: { due_date: '2099-01-01', note: '年會' }, lines: [
+      { inventory_id: ext.id, quantity: 2 }, { inventory_id: radio.id, quantity: 4 }, { inventory_id: cam.id, unit_ids: [units[0].id] }] });
+    assert.strictEqual(loans.length, 3);
+    assert.ok(loans.every(l => l.borrower_account === 'amy' && l.due_date === '2099-01-01' && l.note === '年會'));
+    const stock = call('hazel', 'inventory.withStock');
+    assert.strictEqual(stock.find(i => i.id === ext.id).available, 3);
+    assert.strictEqual(stock.find(i => i.id === radio.id).available, 0);
+  });
+
   test('[資材] 刪除：只有管理者、主管、保管人或建立者；借出中不能刪；逐台的單台一起刪', ({ call, app }) => {
     let item = call('hazel', 'inventory.create', { record: { name: '攝影機', quantity: 2, unit: '台', category: '電腦與周邊設備' } });
     item = call('hazel', 'inventory.setMode', { id: item.id, expectedUpdatedAt: item.updated_at, kind: '資產', track_mode: '逐台' });

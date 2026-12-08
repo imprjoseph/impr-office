@@ -335,6 +335,62 @@ const InventoryService = {
    * 借用：逐台要指定哪幾台（unit_ids），每台都要是「可用」；整批填數量，不能超過可借數。
    * 耗材不能借，要用領用。檢查與寫入同一把 lock，兩人同時借最後一台才不會都成功。
    */
+  /**
+   * 表格一次借多項：表頭（借用人、專案、借出日、歸還日、備註）共用，每列一項資材。
+   * 先全部檢查（同一項加總不能超過可借數量、同一台不能出現兩次），都沒問題才一起登記。
+   */
+  borrowMany(header, lines, ctx) {
+    if (!Array.isArray(lines) || !lines.length) throw new AppError(ERROR_CODES.VALIDATION, '請至少填一列要借的資材');
+    if (lines.length > 50) throw new AppError(ERROR_CODES.VALIDATION, '一次最多 50 列');
+    return withScriptLock_(() => {
+      const stock = indexBy_(this.list(), 'id');
+      const want = {};
+      const seenUnits = {};
+      lines.forEach((l, i) => {
+        const tag = '第 ' + (i + 1) + ' 列：';
+        const item = stock[l.inventory_id];
+        if (!item) throw new AppError(ERROR_CODES.VALIDATION, tag + '請選資材');
+        if (itemKind_(item) === INVENTORY_KIND.CONSUMABLE) throw new AppError(ERROR_CODES.VALIDATION, tag + '「' + item.name + '」是耗材，請用「領用」');
+        if (itemMode_(item) === TRACK_MODE.UNIT) {
+          const ids = (Array.isArray(l.unit_ids) ? l.unit_ids : String(l.unit_ids || '').split(',')).map(String).filter(Boolean);
+          if (!ids.length) throw new AppError(ERROR_CODES.VALIDATION, tag + '請勾選「' + item.name + '」要借哪幾台');
+          ids.forEach(id => {
+            if (seenUnits[id]) throw new AppError(ERROR_CODES.VALIDATION, tag + '同一台重複出現');
+            seenUnits[id] = true;
+          });
+        } else {
+          const qty = Number(l.quantity);
+          if (!(qty > 0)) throw new AppError(ERROR_CODES.VALIDATION, tag + '數量必須大於 0');
+          want[item.id] = (want[item.id] || 0) + qty;
+          if (want[item.id] > item.available) throw new AppError(ERROR_CODES.VALIDATION, tag + '「' + item.name + '」目前只剩 ' + item.available + ' ' + (item.unit || '件') + '可借');
+        }
+      });
+      return lines.map((l, i) => {
+        try {
+          return this.borrow(Object.assign({}, header, { inventory_id: l.inventory_id, quantity: l.quantity, unit_ids: l.unit_ids, note: l.note || header.note }), ctx);
+        } catch (e) { e.message = '第 ' + (i + 1) + ' 列：' + e.message; throw e; }
+      });
+    });
+  },
+
+  /** 表格一次新增多項資材：先檢查全部（含表格內同名），都沒問題才一起建立。 */
+  createMany(records, ctx) {
+    if (!Array.isArray(records) || !records.length) throw new AppError(ERROR_CODES.VALIDATION, '請至少填一列資材');
+    if (records.length > 100) throw new AppError(ERROR_CODES.VALIDATION, '一次最多 100 列');
+    return withScriptLock_(() => {
+      const names = {};
+      records.forEach((r, i) => {
+        const tag = '第 ' + (i + 1) + ' 列：';
+        if (!String(r.name || '').trim()) throw new AppError(ERROR_CODES.VALIDATION, tag + '請填名稱');
+        const key = normName_(r.name);
+        if (names[key]) throw new AppError(ERROR_CODES.VALIDATION, tag + '「' + r.name + '」和第 ' + names[key] + ' 列同名');
+        names[key] = i + 1;
+        try { normalizeItem_(r, null); assertUniqueName_('inventory', 'name', r, '資材'); } catch (e) { e.message = tag + e.message; throw e; }
+      });
+      return records.map(r => this.create(r, ctx));
+    });
+  },
+
   borrow(input, ctx) {
     if (input.due_date && input.due_date < todayIso_()) throw new AppError(ERROR_CODES.VALIDATION, '歸還日不能早於今天');
     return withScriptLock_(() => {
@@ -536,6 +592,8 @@ function inventoryRoutes_() {
     'inventory.options': { roles: r, handler: () => InventoryService.options() },
     'inventory.withStock': { roles: r, handler: () => InventoryService.list() },
     'inventory.create': { roles: r, handler: (p, ctx) => InventoryService.create(pickAllowed_(p.record || {}, INVENTORY_FIELDS_, '資材'), ctx) },
+    'inventory.createMany': { roles: r, handler: (p, ctx) => InventoryService.createMany(
+      (Array.isArray(p.records) ? p.records : []).map(x => pickAllowed_(x, INVENTORY_FIELDS_, '資材')), ctx) },
     'inventory.update': { roles: r, handler: (p, ctx) => {
       const a = updateArgs_(p, INVENTORY_FIELDS_, '資材');
       return InventoryService.update(a.id, a.expected, a.patch, ctx);
@@ -558,6 +616,9 @@ function inventoryRoutes_() {
     } },
     'inventory.deleteUnit': { roles: r, handler: (p, ctx) => InventoryService.deleteUnit(...idArgs(p), ctx) },
     'loan.list': { roles: r, handler: () => InventoryService.loans() },
+    'loan.borrowMany': { roles: r, handler: (p, ctx) => InventoryService.borrowMany(
+      pickAllowed_(p.header || {}, ['borrower_account', 'project_id', 'loan_date', 'due_date', 'note'], '借用'),
+      (Array.isArray(p.lines) ? p.lines : []).map(l => pickAllowed_(l, ['inventory_id', 'quantity', 'unit_ids', 'note'], '借用明細')), ctx) },
     'loan.borrow': { roles: r, handler: (p, ctx) =>
       InventoryService.borrow(pickAllowed_(p.record || {}, ['inventory_id', 'borrower_account', 'project_id', 'quantity', 'unit_ids', 'loan_date', 'due_date', 'note'], '借用'), ctx) },
     'loan.return': { roles: r, handler: (p, ctx) => InventoryService.giveBack(...idArgs(p), Array.isArray(p.damaged_unit_ids) ? p.damaged_unit_ids.map(String) : [], ctx) },

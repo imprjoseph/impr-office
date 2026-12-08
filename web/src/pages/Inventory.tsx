@@ -4,9 +4,10 @@
  * - 整批資產：借用填數量。
  * - 耗材：領用、入庫、盤點；低於安全存量標紅。
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { call } from "../api";
-import { Badge, Field, Loading, Modal, Page, RecordForm, Table, Tabs, shortDate, useAction, useLoad, useLookups } from "../ui";
+import { GridEditor, GridCol, rowKey } from "../grid";
+import { Badge, Field, FieldInput, Loading, Modal, Page, RecordForm, Table, Tabs, shortDate, todayIso, useAction, useLoad, useLookups, useToast } from "../ui";
 
 const kindLabel = (i: any) => i.kind === "耗材" ? "耗材" : "資產・" + i.track_mode;
 
@@ -22,6 +23,8 @@ export default function Inventory() {
   const [stockOf, setStockOf] = useState<{ item: any; kind: string } | null>(null);
   const [returning, setReturning] = useState<any | null>(null);
   const [maintOf, setMaintOf] = useState<any | null>(null);
+  const [batchAdd, setBatchAdd] = useState(false);
+  const [batchBorrow, setBatchBorrow] = useState(false);
   const { busy, run } = useAction();
   const reload = () => { items.reload(); loans.reload(); };
   const giveBack = async (l: any, damaged: string[]) => {
@@ -33,7 +36,10 @@ export default function Inventory() {
   const maintDue = (items.data || []).filter(i => i.maint_status && i.maint_status !== "正常").length;
   return (
     <Page title="資材" sub="資材總檔依分類列出每項資材與保管人；借用檔記錄每一次借出與歸還。資產要歸還（逐台：每台有財產編號；整批：只記數量），耗材用掉就扣庫存。"
-      actions={<button className="btn primary" onClick={() => setEditing(null)}>＋ 新增資材</button>}>
+      actions={<>
+        <button className="btn" onClick={() => setBatchBorrow(true)}>借用登記</button>
+        <button className="btn primary" onClick={() => setBatchAdd(true)}>＋ 新增資材</button>
+      </>}>
       <Tabs tabs={[["master", "資材總檔"], ["loans", "借用檔" + (out.length ? "（借出中 " + out.length + (overdue ? "・逾期 " + overdue : "") + "）" : "")],
         ["maint", "保養檔" + (maintDue ? "（待保養 " + maintDue + "）" : "")]]} value={view} onChange={setView} />
       {view === "master"
@@ -46,6 +52,9 @@ export default function Inventory() {
       {borrowing && <BorrowForm item={borrowing} unitIds={null} onClose={() => setBorrowing(null)} onDone={() => { setBorrowing(null); reload(); }} />}
       {unitsOf && opts.data && <Units item={unitsOf} opts={opts.data} onClose={() => { setUnitsOf(null); reload(); }} />}
       {stockOf && <StockMove item={stockOf.item} initialKind={stockOf.kind} onClose={() => setStockOf(null)} onDone={() => { setStockOf(null); reload(); }} />}
+      {batchAdd && opts.data && <BatchAdd opts={opts.data} onClose={() => setBatchAdd(false)} onSingle={() => { setBatchAdd(false); setEditing(null); }}
+        onDone={() => { setBatchAdd(false); reload(); }} />}
+      {batchBorrow && items.data && <BatchBorrow items={items.data} onClose={() => setBatchBorrow(false)} onDone={() => { setBatchBorrow(false); reload(); setView("loans"); }} />}
       {returning && <ReturnUnits loan={returning} busy={busy} onClose={() => setReturning(null)} onReturn={d => giveBack(returning, d)} />}
           </Page>
   );
@@ -476,4 +485,127 @@ function MaintLog({ items, onMaint }: { items: any; onMaint: (i: any) => void })
       { key: "m", label: "費用", num: true, hideSm: true, render: l => l.cost != null ? Number(l.cost).toLocaleString() : "—" },
     ]} />}
   </>;
+}
+
+type NewItem = { _k: string; name?: string; kind?: string; track_mode?: string; category?: string | null; spec?: string; quantity?: number | null; unit?: string; location?: string; manager_account?: string | null; note?: string };
+
+/** 表格一次新增多項資材。逐台管理的先以整批建立，再轉成逐台（系統依數量建立單台資料）。 */
+function BatchAdd({ opts, onClose, onDone, onSingle }: { opts: any; onClose: () => void; onDone: () => void; onSingle: () => void }) {
+  const toast = useToast();
+  const { busy, run } = useAction();
+  const blank = (last?: NewItem): NewItem => ({ _k: rowKey(), kind: last?.kind || "資產", track_mode: last?.track_mode || "整批", category: last?.category || null, unit: last?.unit || "", location: last?.location || "", manager_account: last?.manager_account || null, quantity: null });
+  const [rows, setRows] = useState<NewItem[]>(() => [blank()]);
+  const cols: GridCol<NewItem>[] = [
+    { key: "name", label: "名稱", required: true, width: "11rem", cell: (r, set) => <input value={r.name || ""} onChange={e => set({ name: e.target.value })} aria-label="名稱" /> },
+    { key: "kind", label: "大項", width: "6rem", cell: (r, set) => <select value={r.kind} onChange={e => set({ kind: e.target.value })} aria-label="大項">{(opts.kinds as string[]).map(k => <option key={k}>{k}</option>)}</select> },
+    { key: "mode", label: "管理方式", width: "6rem", cell: (r, set) => r.kind === "耗材" ? <span className="muted small">庫存</span>
+      : <select value={r.track_mode} onChange={e => set({ track_mode: e.target.value })} aria-label="管理方式">{(opts.modes as string[]).map(k => <option key={k}>{k}</option>)}</select> },
+    { key: "category", label: "中項", required: true, width: "10rem", cell: (r, set) => <select value={r.category || ""} onChange={e => set({ category: e.target.value || null })} aria-label="中項">
+        <option value="">請選擇</option>{(opts.categories as string[]).map(c => <option key={c}>{c}</option>)}</select> },
+    { key: "spec", label: "規格／型號", width: "9rem", cell: (r, set) => <input value={r.spec || ""} onChange={e => set({ spec: e.target.value })} aria-label="規格" /> },
+    { key: "qty", label: "數量", num: true, width: "5rem", cell: (r, set) => <input type="number" min="0" inputMode="numeric" value={r.quantity ?? ""} onChange={e => set({ quantity: e.target.value === "" ? null : Number(e.target.value) })} aria-label="數量" /> },
+    { key: "unit", label: "單位", width: "4.5rem", cell: (r, set) => <input value={r.unit || ""} onChange={e => set({ unit: e.target.value })} aria-label="單位" placeholder="台" /> },
+    { key: "loc", label: "放置地點", width: "8rem", cell: (r, set) => <input value={r.location || ""} onChange={e => set({ location: e.target.value })} aria-label="放置地點" /> },
+    { key: "mgr", label: "保管人", width: "8rem", cell: (r, set) => <FieldInput f={{ name: "manager_account", label: "保管人", type: "person" }} value={r.manager_account} onChange={v => set({ manager_account: v })} /> },
+    { key: "note", label: "備註", width: "8rem", cell: (r, set) => <input value={r.note || ""} onChange={e => set({ note: e.target.value })} aria-label="備註" /> },
+  ];
+  const save = async () => {
+    const bad = rows.findIndex(r => !String(r.name || "").trim() || !r.category);
+    if (bad >= 0) { toast("第 " + (bad + 1) + " 列：請填名稱、選中項", "err"); return; }
+    const records = rows.map(({ _k, ...r }) => {
+      const rec: any = { ...r, track_mode: "整批" };
+      Object.keys(rec).forEach(k => { if (rec[k] === "" || rec[k] === null || rec[k] === undefined) delete rec[k]; });
+      return rec;
+    });
+    const ok = await run(async () => {
+      const made = await call<any[]>("inventory.createMany", { records });
+      // 逐台的轉換（依數量建立單台）
+      for (let i = 0; i < made.length; i++) {
+        if (rows[i].kind !== "耗材" && rows[i].track_mode === "逐台") {
+          await call("inventory.setMode", { id: made[i].id, expectedUpdatedAt: made[i].updated_at, kind: "資產", track_mode: "逐台" });
+        }
+      }
+      return made;
+    }, "已新增 " + rows.length + " 項資材");
+    if (ok) onDone();
+  };
+  return (
+    <Modal wide="x" title="新增資材（表格）" onClose={onClose}>
+      <GridEditor rows={rows} onChange={setRows} cols={cols} newRow={blank}
+        footer={<button type="button" className="linkish" style={{ color: "var(--brand-2)" }} onClick={onSingle}>要上傳照片或設定保養週期？改用單筆表單</button>} />
+      <p className="muted small">逐台：每台有財產編號（筆電、攝影機），會依數量建立單台資料；整批：只記數量（延長線、對講機）；耗材的數量是期初庫存。同名的資材會擋下，整批都不會寫入。</p>
+      <div className="modal-foot">
+        <button type="button" className="btn" onClick={onClose}>取消</button>
+        <button type="button" className="btn primary" disabled={busy} onClick={save}>{busy ? "新增中…" : "新增 " + rows.length + " 項"}</button>
+      </div>
+    </Modal>
+  );
+}
+
+type BorrowRow = { _k: string; inventory_id?: string | null; quantity?: number | null; unit_ids?: string[]; note?: string };
+
+/** 表格一次借多項：借用人、專案、日期整張共用，每列一項資材；逐台的勾要借哪幾台。 */
+function BatchBorrow({ items, onClose, onDone }: { items: any[]; onClose: () => void; onDone: () => void }) {
+  const toast = useToast();
+  const { busy, run } = useAction();
+  const lendable = items.filter(i => i.kind !== "耗材" && i.available > 0);
+  const byId = Object.fromEntries(items.map(i => [i.id, i]));
+  const [head, setHead] = useState<any>({ borrower_account: null, project_id: null, loan_date: todayIso(), due_date: "", note: "" });
+  const [rows, setRows] = useState<BorrowRow[]>(() => [{ _k: rowKey(), quantity: 1 }]);
+  const [units, setUnits] = useState<Record<string, any[]>>({});
+  useEffect(() => {
+    rows.forEach(r => {
+      const it = r.inventory_id && byId[r.inventory_id];
+      if (!it || it.track_mode !== "逐台" || units[it.id]) return;
+      setUnits(u => ({ ...u, [it.id]: [] }));
+      call<any[]>("inventory.units", { inventory_id: it.id }).then(list => setUnits(u => ({ ...u, [it.id]: list.filter(x => x.status === "可用") })));
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows]);
+  const cols: GridCol<BorrowRow>[] = [
+    { key: "item", label: "資材", required: true, width: "16rem", cell: (r, set) => <select value={r.inventory_id || ""} onChange={e => set({ inventory_id: e.target.value || null, unit_ids: [], quantity: 1 })} aria-label="資材">
+        <option value="">請選擇</option>
+        {lendable.map(i => <option key={i.id} value={i.id}>{i.name}{i.code ? "（" + i.code + "）" : ""}・可借 {i.available} {i.unit || ""}</option>)}
+      </select> },
+    { key: "qty", label: "數量／哪幾台", width: "16rem", cell: (r, set) => {
+      const it = r.inventory_id && byId[r.inventory_id];
+      if (!it) return <span className="muted small">先選資材</span>;
+      if (it.track_mode !== "逐台") return <input type="number" min="1" max={it.available} inputMode="numeric" value={r.quantity ?? ""} onChange={e => set({ quantity: e.target.value === "" ? null : Number(e.target.value) })} aria-label="數量" />;
+      const list = units[it.id] || [];
+      const picked = r.unit_ids || [];
+      return <div className="unit-picks">{list.length ? list.map(u => (
+        <label key={u.id}><input type="checkbox" checked={picked.includes(u.id)} onChange={e => set({ unit_ids: e.target.checked ? [...picked, u.id] : picked.filter(x => x !== u.id) })} />{u.asset_tag}</label>
+      )) : <span className="muted small">載入中…</span>}</div>;
+    } },
+    { key: "note", label: "備註", cell: (r, set) => <input value={r.note || ""} onChange={e => set({ note: e.target.value })} aria-label="備註" /> },
+  ];
+  const save = async () => {
+    const bad = rows.findIndex(r => { const it = r.inventory_id && byId[r.inventory_id]; return !it || (it.track_mode === "逐台" ? !(r.unit_ids || []).length : !(Number(r.quantity) > 0)); });
+    if (bad >= 0) { toast("第 " + (bad + 1) + " 列：請選資材，並填數量或勾選哪幾台", "err"); return; }
+    const header: any = {};
+    Object.keys(head).forEach(k => { if (head[k]) header[k] = head[k]; });
+    const lines = rows.map(r => {
+      const it = byId[r.inventory_id!];
+      return it.track_mode === "逐台" ? { inventory_id: it.id, unit_ids: r.unit_ids, ...(r.note ? { note: r.note } : {}) } : { inventory_id: it.id, quantity: r.quantity, ...(r.note ? { note: r.note } : {}) };
+    });
+    const ok = await run(() => call("loan.borrowMany", { header, lines }), "已登記借用 " + rows.length + " 項");
+    if (ok) onDone();
+  };
+  return (
+    <Modal wide="x" title="借用登記（表格）" onClose={onClose}>
+      <div className="form-head">
+        <label>借用人（空白是自己）<FieldInput f={{ name: "borrower_account", label: "借用人", type: "person" }} value={head.borrower_account} onChange={v => setHead((h: any) => ({ ...h, borrower_account: v }))} /></label>
+        <label>用在哪個專案<FieldInput f={{ name: "project_id", label: "專案", type: "project" }} value={head.project_id} onChange={v => setHead((h: any) => ({ ...h, project_id: v }))} /></label>
+        <label>借出日<input type="date" value={head.loan_date} onChange={e => setHead((h: any) => ({ ...h, loan_date: e.target.value }))} /></label>
+        <label>預計歸還日<input type="date" min={todayIso()} value={head.due_date} onChange={e => setHead((h: any) => ({ ...h, due_date: e.target.value }))} /></label>
+        <label>備註（整張）<input value={head.note} onChange={e => setHead((h: any) => ({ ...h, note: e.target.value }))} /></label>
+      </div>
+      {!lendable.length ? <p className="muted">目前沒有可借的資材。</p> : <GridEditor rows={rows} onChange={setRows} cols={cols} newRow={() => ({ _k: rowKey(), quantity: 1 })} />}
+      <p className="muted small">同一項分在兩列，加起來也不能超過可借數量；有一列不行，整張都不會登記。耗材不用借，請到資材總檔按「領用」。</p>
+      <div className="modal-foot">
+        <button type="button" className="btn" onClick={onClose}>取消</button>
+        <button type="button" className="btn primary" disabled={busy || !lendable.length} onClick={save}>{busy ? "登記中…" : "登記借用 " + rows.length + " 項"}</button>
+      </div>
+    </Modal>
+  );
 }

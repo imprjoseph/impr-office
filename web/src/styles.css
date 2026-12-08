@@ -236,3 +236,39 @@ tr.pending td { opacity: .55; }
   .exp-summary { grid-template-columns: 1fr; }
   .exp-alloc-row { grid-template-columns: 1fr 1fr; }
 }
+/* 表格式輸入（批次借用、批次新增資材） */
+.modal.xwide { width: min(1240px, 100%); }
+.grid-edit table { font-size: .9rem; }
+.grid-edit th { white-space: nowrap; }
+.grid-edit td { padding: 4px 4px; vertical-align: top; }
+.grid-edit td input, .grid-edit td select { width: 100%; min-width: 0; padding: 6px 6px; font-size: .9rem; }
+.grid-edit td.num input { text-align: right; }
+.grid-edit .gi { width: 2rem; color: var(--muted); text-align: center; padding-top: 10px; }
+.grid-edit .ga { white-space: nowrap; width: 1%; padding-top: 8px; }
+.grid-edit .ga button { background: none; border: 0; cursor: pointer; font: inherit; padding: 2px 4px; color: var(--brand-2); }
+.grid-edit .ga button.danger { color: var(--red); }
+.grid-edit .ga button:disabled { color: var(--muted); cursor: default; opacity: .5; }
+.grid-edit .calc { display: block; padding: 7px 4px; text-align: right; font-weight: 600; }
+.grid-edit .req { color: var(--red); margin-left: 2px; }
+.grid-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 10px; }
+.grid-foot .total { font-size: 1.05rem; }
+.form-head { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px 14px; margin-bottom: 14px; }
+.form-head label { display: grid; gap: 4px; font-size: .9rem; color: var(--muted); }
+.form-head label > * { color: var(--text); }
+.unit-picks { display: flex; flex-wrap: wrap; gap: 4px; }
+.unit-picks label { display: inline-flex; gap: 3px; align-items: center; font-size: .82rem; border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; }
+@media (max-width: 720px) {
+  .grid-edit .table-wrap { border: 0; background: none; overflow: visible; }
+  .grid-edit table, .grid-edit tbody, .grid-edit tr, .grid-edit td { display: block; width: 100% !important; }
+  .grid-edit thead { display: none; }
+  .grid-edit tr { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; margin-bottom: 10px; }
+  .grid-edit td { display: grid; grid-template-columns: 6.5em 1fr; align-items: center; gap: 8px; padding: 3px 0; text-align: left !important; }
+  .grid-edit td::before { content: attr(data-label); color: var(--muted); font-size: .85rem; }
+  .grid-edit td.gi { display: block; text-align: left; font-weight: 600; padding: 0 0 4px; }
+  .grid-edit td.gi::before { content: "第"; }
+  .grid-edit td.gi::after { content: "列"; }
+  .grid-edit td.ga { display: flex; justify-content: flex-end; gap: 10px; }
+  .grid-edit td.ga::before { content: none; }
+  .grid-edit .calc { text-align: left; }
+}
+.right { text-align: right; }
