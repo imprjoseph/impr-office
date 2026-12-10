@@ -202,17 +202,16 @@ function ItemFormInner({ item, opts, onClose, onSaved, onMaint }: { item: any | 
   const fields: Field[] = [
     { name: "name", label: "名稱", required: true },
     { name: "code", label: "編號（空白自動給 R-0001…）" },
-    ...(isNew ? [
-      { name: "kind", label: "大項", type: "select", options: opts.kinds, required: true, hint: "資產：用完要歸還；耗材：用掉就沒了" } as Field,
-      ...(!consumable ? [{ name: "track_mode", label: "管理方式", type: "select", options: opts.modes, required: true, hint: "逐台：每台有財產編號（筆電、攝影機）；整批：只記數量（延長線、對講機）" } as Field] : []),
-    ] : []),
+    { name: "kind", label: "大項", type: "select", options: opts.kinds, required: true, hint: "資產：用完要歸還；耗材：用掉就沒了" + (isNew ? "" : "。改大項或管理方式前，要先歸還所有借出") } as Field,
+    ...(!consumable ? [{ name: "track_mode", label: "管理方式", type: "select", options: opts.modes, required: true,
+      hint: "逐台：每台有財產編號（筆電、攝影機）；整批：只記數量（延長線、對講機）" + (isNew ? "" : "。整批改逐台會依數量建立單台資料；逐台改整批，數量改成未報廢的台數") } as Field] : []),
     { name: "category", label: "中項（電腦與周邊設備、展示與輸出器材、文具…）", type: "select", options: Array.from(new Set<string>((opts.categories as string[] || []).concat(item?.category ? [String(item.category)] : []))), required: true, hint: "清單由管理者在系統設定的 inventory_categories 增修" },
     { name: "spec", label: "規格／型號" },
     { name: "unit", label: "單位（台、支、個…）" },
     ...(consumable
       ? [...(isNew ? [{ name: "quantity", label: "期初庫存", type: "number" } as Field] : []), { name: "safety_stock", label: "安全存量（低於就提醒）", type: "number" } as Field]
       : mode === "整批" ? [{ name: "quantity", label: "總數量", type: "number" } as Field]
-      : isNew ? [{ name: "quantity", label: "台數（會自動建立單台資料，財產編號之後可改）", type: "number" } as Field] : []),
+      : (isNew || item.kind === "耗材" || item.track_mode !== "逐台") ? [{ name: "quantity", label: "台數（會自動建立單台資料，財產編號之後可改）", type: "number" } as Field] : []),
     { name: "location", label: "放置地點（例如：倉庫 B 第 2 層）" },
     { name: "manager_account", label: "保管人", type: "person", hint: "負責這項資材的人；逐台的可在單台清單另外指定每台的保管人" },
     { name: "needs_maintenance", label: "需要定期保養", type: "checkbox", hint: "勾選後可登記保養紀錄，並依週期提醒下次保養" },
@@ -226,7 +225,25 @@ function ItemFormInner({ item, opts, onClose, onSaved, onMaint }: { item: any | 
   ];
   const save = async (v: any) => {
     const r = await run(async () => {
-      if (!isNew) return call("inventory.update", { id: item.id, expectedUpdatedAt: item.updated_at, patch: v });
+      if (!isNew) {
+        // 大項／管理方式改了：用 setMode 轉換（會建立或收掉單台資料），其他欄位再一般更新
+        const toKind = v.kind || "資產", toMode = toKind === "耗材" ? "整批" : (v.track_mode || "整批");
+        const fromKind = item.kind || "資產", fromMode = fromKind === "耗材" ? "整批" : (item.track_mode || "整批");
+        const { kind: _k, track_mode: _m, ...rest } = v; void _k; void _m;
+        if (toKind === fromKind && toMode === fromMode) return call("inventory.update", { id: item.id, expectedUpdatedAt: item.updated_at, patch: rest });
+        let cur = item;
+        // 整批→逐台：先存數量等欄位，再依數量建立單台
+        if (toMode === "逐台") cur = await call<any>("inventory.update", { id: cur.id, expectedUpdatedAt: cur.updated_at, patch: rest });
+        cur = await call<any>("inventory.setMode", { id: cur.id, expectedUpdatedAt: cur.updated_at, kind: toKind, track_mode: toMode });
+        if (toMode !== "逐台") {
+          // 逐台→整批時數量由台數決定，表單上的舊數量不覆蓋（除非使用者自己改了）
+          const patch: any = { ...rest };
+          if (fromMode === "逐台" && Number(patch.quantity) === Number(item.quantity)) delete patch.quantity;
+          if (toKind === "耗材") delete patch.quantity;
+          cur = await call<any>("inventory.update", { id: cur.id, expectedUpdatedAt: cur.updated_at, patch });
+        }
+        return cur;
+      }
       const unitMode = v.kind !== "耗材" && v.track_mode === "逐台";
       const created = await call<any>("inventory.create", { record: Object.assign({}, v, unitMode ? { track_mode: "整批" } : {}) });
       // 逐台：先以整批建立，再轉換，系統依台數建立單台資料

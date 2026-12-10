@@ -360,11 +360,13 @@ export function RecordForm({ fields, initial, seed, onSubmit, onCancel, submitLa
   onValuesChange?: (name: string, value: any) => void;
 }) {
   const [values, setValues] = useState<any>(() => Object.fromEntries(fields.map(f => [f.name, (seed || initial) ? (seed || initial)[f.name] ?? null : null])));
+  // 中途才出現的欄位（例如改大項後才出現的管理方式）沒在 values 裡：用原本那筆的值，不要變成空白
+  const valueOf = (name: string) => (name in values ? values[name] : (seed || initial)?.[name] ?? null);
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     const out: any = {};
     fields.forEach(f => {
-      const v = values[f.name];
+      const v = valueOf(f.name);
       if (initial) { if ((initial[f.name] ?? null) !== (v ?? null)) out[f.name] = v === "" ? null : v; }
       else if (v !== null && v !== "" && v !== undefined) out[f.name] = v;
     });
@@ -376,7 +378,7 @@ export function RecordForm({ fields, initial, seed, onSubmit, onCancel, submitLa
         {fields.map(f => (
           <label key={f.name} className={"field" + (f.full || f.type === "textarea" ? " full" : "")} htmlFor={"f-" + f.name}>
             <span>{f.label}{f.required ? " *" : ""}</span>
-            <FieldInput f={f} value={values[f.name]} onChange={v => { setValues((s: any) => ({ ...s, [f.name]: v })); onValuesChange && onValuesChange(f.name, v); }} />
+            <FieldInput f={f} value={valueOf(f.name)} onChange={v => { setValues((s: any) => ({ ...s, [f.name]: v })); onValuesChange && onValuesChange(f.name, v); }} />
             {f.hint && <small className="muted">{f.hint}</small>}
           </label>
         ))}
