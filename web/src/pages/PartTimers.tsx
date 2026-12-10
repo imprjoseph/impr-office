@@ -26,6 +26,11 @@ export default function PartTimers() {
     { name: "languages", label: "語言", type: "multi", options: opts.data?.languages || [], full: true },
     { name: "account", label: "系統帳號（有派遣帳號才填）" }, { name: "note", label: "備註（可配合時段、注意事項）", type: "textarea" },
   ];
+  const remove = async () => {
+    if (!editing || !confirm("確定刪除工讀生「" + editing.name + "」？合作紀錄會一起看不到。")) return;
+    const r = await run(() => call("partTimer.delete", { id: editing.id, expectedUpdatedAt: editing.updated_at }), "已刪除");
+    if (r) { setEditing(undefined); list.reload(); }
+  };
   const save = async (v: any) => {
     const r = await run(() => editing ? call("partTimer.update", { id: editing.id, expectedUpdatedAt: editing.updated_at, patch: v }) : call("partTimer.create", { record: v }), "已儲存");
     if (r) { setEditing(undefined); list.reload(); }
@@ -46,9 +51,11 @@ export default function PartTimers() {
         { key: "reach", label: "聯絡方式", render: p => <ContactInfo phone={p.phone} mobile={p.mobile} email={p.email} line={p.line_id} /> },
         { key: "skills", label: "專長／語言", hideSm: true, render: p => [p.skills, p.languages].filter(Boolean).join("；") || "—" },
         { key: "rating", label: "評價", render: p => <><span className="stars">{stars(p.avg_rating)}</span><small className="muted block">合作 {p.job_count} 次{p.last_work_date ? "・最近 " + shortDate(p.last_work_date) : ""}</small></> },
+        { key: "x", label: "", render: p => <button className="btn small" onClick={e => { e.stopPropagation(); setEditing(p); }}>編輯</button> },
       ]} />}
       {editing !== undefined && <Modal title={editing ? editing.name : "新增工讀生"} onClose={() => setEditing(undefined)} wide>
-        <RecordForm busy={busy} initial={editing || { status: "可合作" }} onCancel={() => setEditing(undefined)} onSubmit={save} fields={fields} />
+        <RecordForm busy={busy} initial={editing || { status: "可合作" }} onCancel={() => setEditing(undefined)} onSubmit={save} fields={fields}
+          extra={editing && <button type="button" className="btn danger-link" disabled={busy} onClick={remove}>刪除這位工讀生</button>} />
       </Modal>}
       {viewing && <Jobs person={viewing} onEdit={() => { setEditing(viewing); setViewing(null); }} onClose={() => { setViewing(null); list.reload(); }} />}
     </Page>

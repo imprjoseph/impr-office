@@ -79,6 +79,18 @@ module.exports = (test, { assert }) => {
     assert.throws(() => call('hazel', 'tender.convertToProject', { id: cur.id, expectedUpdatedAt: r.tender.updated_at, project: {} }), e => /已經轉成/.test(e.message));
   });
 
+  test('[標案] 刪除：只有負責人或主管能刪；已轉成專案的不能刪', ({ call }) => {
+    const t = call('hazel', 'tender.create', { record: { title: '打錯的標案', agency: '某局' } });
+    assert.throws(() => call('amy', 'tender.delete', { id: t.id, expectedUpdatedAt: t.updated_at }), e => e.code === 'FORBIDDEN_ERROR');
+    call('hazel', 'tender.delete', { id: t.id, expectedUpdatedAt: t.updated_at });
+    assert.strictEqual(call('hazel', 'tender.list').some(x => x.id === t.id), false);
+    seedTemplates(call);
+    let cur = call('hazel', 'tender.create', { record: { title: '已得標', agency: '某局' } });
+    ['preparing', 'submitted', 'won'].forEach(s => { cur = call('hazel', 'tender.setStatus', { id: cur.id, expectedUpdatedAt: cur.updated_at, status: s }); });
+    const r = call('hazel', 'tender.convertToProject', { id: cur.id, expectedUpdatedAt: cur.updated_at, project: { start_date: '2027-04-01', end_date: '2027-04-01' } });
+    assert.throws(() => call('mgr', 'tender.delete', { id: cur.id, expectedUpdatedAt: r.tender.updated_at }), /已經轉成專案/);
+  });
+
   test('[範本] 依 sort 數字排序（0 排第一、10 排在 2 後面），工作編號照順序', ({ call }) => {
     [[10, '十'], [0, '零'], [2, '二']].forEach(([sort, title]) => call('boss', 'template.create', { record: { category: '整體時程', title, offset_days: -1, sort } }));
     const r = call('hazel', 'project.create', { record: { name: 'x', start_date: '2027-01-10', end_date: '2027-01-10' }, applyTemplate: true });

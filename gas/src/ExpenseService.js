@@ -47,6 +47,18 @@ const ExpenseService = {
     });
   },
 
+  /** 刪除：只有申請人能刪自己的草稿或被退回的請款；送出後、核准、付款的都不能刪。 */
+  remove(id, expected, ctx) {
+    return withScriptLock_(() => {
+      const repo = repo_('expense_claims');
+      const snapshot = loadCurrentForWrite_(repo, id, expected);
+      const e = snapshot.record;
+      if (e.claimant_account !== ctx.account) throw new AppError(ERROR_CODES.FORBIDDEN, '只有申請人可以刪除');
+      if ([EXPENSE_STATUS.DRAFT, EXPENSE_STATUS.REJECTED].indexOf(e.status) === -1) throw new AppError(ERROR_CODES.VALIDATION, '已送出的請款不能刪除');
+      return repo.markDeleted(snapshot, ctx.account).id;
+    });
+  },
+
   submit(id, expected, ctx) {
     return this.transition_(id, expected, ctx, e => {
       if (e.claimant_account !== ctx.account) throw new AppError(ERROR_CODES.FORBIDDEN, '只有申請人可以送出');
@@ -352,6 +364,7 @@ function expenseRoutes_() {
     } },
     'expense.setBudgetLine': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
       ExpenseService.setBudgetLine(requireString_(p, 'id'), p.budget_line_id ? String(p.budget_line_id) : null, ctx) },
+    'expense.delete': { roles: INTERNAL_ROLES_, handler: (p, ctx) => ExpenseService.remove(...idArgs(p), ctx) },
     'expense.submit': { roles: INTERNAL_ROLES_, handler: (p, ctx) => ExpenseService.submit(...idArgs(p), ctx) },
     'expense.approve': { roles: [ROLES.ADMIN, ROLES.MANAGER], handler: (p, ctx) => ExpenseService.review(...idArgs(p), true, p.note, ctx) },
     'expense.reject': { roles: [ROLES.ADMIN, ROLES.MANAGER], handler: (p, ctx) => ExpenseService.review(...idArgs(p), false, p.note, ctx) },

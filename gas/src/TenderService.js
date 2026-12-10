@@ -60,6 +60,17 @@ const TenderService = {
     });
   },
 
+  /** 刪除（邏輯刪除）：已轉成專案的不能刪，專案會找不到來源。 */
+  remove(id, expected, ctx) {
+    return withScriptLock_(() => {
+      const repo = repo_('tenders');
+      const snapshot = loadCurrentForWrite_(repo, id, expected);
+      assertCanEditTender_(snapshot.record, ctx);
+      if (snapshot.record.project_id) throw new AppError(ERROR_CODES.VALIDATION, '這個標案已經轉成專案，不能刪除');
+      return repo.markDeleted(snapshot, ctx.account).id;
+    });
+  },
+
   /** 得標轉專案：名稱、客戶、PM 沿用標案，日期由使用者填；建立與回寫在同一把 lock 內，重複點擊不會建兩個。 */
   convertToProject(id, expected, input, ctx) {
     return withScriptLock_(() => {
@@ -115,6 +126,8 @@ function tenderRoutes_() {
       const a = updateArgs_(p, TENDER_FIELDS_, '標案');
       return TenderService.update(a.id, a.expected, a.patch, ctx);
     } },
+    'tender.delete': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
+      TenderService.remove(requireString_(p, 'id'), requireString_(p, 'expectedUpdatedAt'), ctx) },
     'tender.setStatus': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
       TenderService.setStatus(requireString_(p, 'id'), requireString_(p, 'expectedUpdatedAt'), requireString_(p, 'status'), ctx) },
     'tender.convertToProject': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>

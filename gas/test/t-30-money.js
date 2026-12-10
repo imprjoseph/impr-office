@@ -202,4 +202,14 @@ module.exports = (test, { assert }) => {
     const s = call('amy', 'expense.submit', { id: u.id, expectedUpdatedAt: u.updated_at });
     assert.strictEqual(s.status, 'submitted');
   });
+  test('[請款] 刪除：申請人可刪草稿或退回的；送出後不能刪；別人不能刪', ({ call }) => {
+    call('boss', 'people.sync');
+    const d = call('amy', 'expense.create', { record: { items: [{ item: '計程車', quantity: 1, unit_price: 300, voucher_type: '收據' }] } });
+    assert.throws(() => call('hazel', 'expense.delete', { id: d.id, expectedUpdatedAt: d.updated_at }), e => e.code === 'FORBIDDEN_ERROR');
+    const s = call('amy', 'expense.submit', { id: d.id, expectedUpdatedAt: d.updated_at });
+    assert.throws(() => call('amy', 'expense.delete', { id: s.id, expectedUpdatedAt: s.updated_at }), /不能刪除/);
+    const r = call('mgr', 'expense.reject', { id: s.id, expectedUpdatedAt: s.updated_at, note: '重填' });
+    call('amy', 'expense.delete', { id: r.id, expectedUpdatedAt: r.updated_at });
+    assert.strictEqual(call('amy', 'expense.list', { scope: 'mine' }).some(e => e.id === d.id), false);
+  });
 };

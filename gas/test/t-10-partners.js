@@ -23,6 +23,30 @@ module.exports = (test, { assert }) => {
     assert.throws(() => call('pt1', 'people.list'), e => e.code === 'FORBIDDEN_ERROR');
   });
 
+  test('[人員] 手動新增（沒有帳號中心帳號）可改姓名部門、同步不停用；帳號中心來的只能改人事欄；刪除後同步不加回；不能刪自己；staff 不能新增', ({ app, call }) => {
+    call('boss', 'people.sync');
+    const m = call('mgr', 'people.create', { record: { name: ' 外部攝影師 ', dept: '協力', kind: '派遣', phone: '0911' } });
+    assert.strictEqual(m.name, '外部攝影師');
+    assert.strictEqual(m.source, 'manual');
+    assert.ok(/^m-/.test(m.account), '沒填帳號自動給一個');
+    assert.throws(() => call('mgr', 'people.create', { record: { name: 'X', account: 'AMY' } }), /已經有人用了/);
+    assert.throws(() => call('mgr', 'people.create', { record: { name: 'X', kind: '工讀' } }), /類型只能是/);
+    assert.throws(() => call('hazel', 'people.create', { record: { name: 'X' } }), e => e.code === 'FORBIDDEN_ERROR');
+    const m2 = call('mgr', 'people.update', { id: m.id, expectedUpdatedAt: m.updated_at, patch: { name: '攝影師小王', manager_account: 'MGR' } });
+    assert.strictEqual(m2.manager_account, 'mgr');
+    call('boss', 'people.sync');
+    assert.ok(call('boss', 'people.list').some(p => p.id === m.id), '手動新增的人同步後還在');
+    const amy = app.PeopleService.byAccount('amy');
+    assert.throws(() => call('boss', 'people.update', { id: amy.id, expectedUpdatedAt: amy.updated_at, patch: { name: '改名' } }), /帳號中心/);
+    const me = app.PeopleService.byAccount('boss');
+    assert.throws(() => call('boss', 'people.delete', { id: me.id, expectedUpdatedAt: me.updated_at }), /自己/);
+    call('boss', 'people.delete', { id: amy.id, expectedUpdatedAt: amy.updated_at });
+    assert.strictEqual(call('boss', 'people.sync').added, 0, '刪除過的人同步不加回');
+    assert.strictEqual(call('boss', 'people.list').some(p => p.account === 'amy'), false);
+    call('mgr', 'people.delete', { id: m2.id, expectedUpdatedAt: m2.updated_at });
+    assert.strictEqual(call('boss', 'people.list').some(p => p.id === m.id), false);
+  });
+
   test('[客戶] 新增、同名（忽略空白大小寫）擋下、統編格式與重複、樂觀鎖', ({ call }) => {
     const c = call('hazel', 'client.create', { record: { name: '數位發展部', tax_id: '12345678' } });
     assert.throws(() => call('amy', 'client.create', { record: { name: '數位 發展部' } }), e => /同名/.test(e.message));

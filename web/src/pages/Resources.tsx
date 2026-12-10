@@ -52,6 +52,12 @@ function Sops() {
     if (r) reload();
   };
   const LABEL: Record<string, string> = { draft: "草稿", active: "生效中", superseded: "已停用" };
+  const remove = () => {
+    const before = editing;
+    if (!before || !confirm("確定刪除「" + before.title + "」第 " + (before.version || "?") + " 版？")) return;
+    setEditing(undefined); setDraft(null);
+    ls.remove(before, () => call("sop.delete", { id: before.id, expectedUpdatedAt: before.updated_at }), { ok: "已刪除" });
+  };
   return (
     <Page title="SOP 標準作業" sub="新版發布後舊版自動停用（保留不刪），同一份 SOP 永遠只有一個生效版本。"
       actions={canWrite && <button className="btn primary" onClick={() => setEditing(null)}>＋ 新增 SOP</button>}>
@@ -67,7 +73,7 @@ function Sops() {
           { name: "title", label: "名稱", required: true, full: true }, { name: "version", label: "版本" }, { name: "category", label: "類別" },
           { name: "effective_date", label: "生效日", type: "date" }, { name: "project_types", label: "適用活動類型（不勾＝全部）", type: "multi", options: PROJECT_TYPES, full: true },
           { name: "file_url", label: "檔案連結（雲端硬碟）", type: "url", full: true }, { name: "note", label: "備註", type: "textarea" },
-        ]} />
+        ]} extra={editing && <button type="button" className="btn danger-link" onClick={remove}>刪除這份 SOP</button>} />
       </Modal>}
     </Page>
   );

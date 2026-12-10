@@ -187,6 +187,12 @@ export default function Expenses() {
           <Summary items={itemsOf(viewing)} />
           <div className="modal-foot">
             {viewing.claimant_account === lk.me.account && ["draft", "rejected"].includes(viewing.status) && <>
+              <button className="btn danger-link" disabled={busy} onClick={() => {
+                const before = viewing;
+                if (!confirm("確定刪除這筆請款「" + before.description + "」？")) return;
+                setViewing(null);
+                ls.remove(before, () => call("expense.delete", { id: before.id, expectedUpdatedAt: before.updated_at }), { ok: "已刪除" });
+              }}>刪除</button>
               <button className="btn" onClick={() => { setViewing(null); setEditing(viewing); }}>修改</button>
               <button className="btn primary" disabled={busy} onClick={() => act(viewing, "submit", "已送出，等待主管核准")}>送出</button>
             </>}

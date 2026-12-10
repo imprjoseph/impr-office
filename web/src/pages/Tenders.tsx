@@ -79,7 +79,13 @@ export default function Tenders() {
               {editing.project_id && <a className="btn small" href={"#/projects/" + editing.project_id}>開啟專案</a>}
             </div>
           )}
-          <RecordForm key={(editing ? editing.updated_at : "new") + (draft ? "-draft" : "")} fields={FIELDS} initial={editing || undefined} seed={draft ? { ...(editing || {}), ...draft } : undefined} onSubmit={save} onCancel={() => { setEditing(undefined); setDraft(null); }} busy={busy} />
+          <RecordForm key={(editing ? editing.updated_at : "new") + (draft ? "-draft" : "")} fields={FIELDS} initial={editing || undefined} seed={draft ? { ...(editing || {}), ...draft } : undefined} onSubmit={save} onCancel={() => { setEditing(undefined); setDraft(null); }} busy={busy}
+            extra={editing && !editing.project_id && <button type="button" className="btn danger-link" onClick={() => {
+              const before = editing;
+              if (!confirm("確定刪除標案「" + before.title + "」？")) return;
+              setEditing(undefined); setDraft(null);
+              ls.remove(before, () => call("tender.delete", { id: before.id, expectedUpdatedAt: before.updated_at }), { ok: "已刪除" });
+            }}>刪除這個標案</button>} />
         </Modal>
       )}
       {converting && (

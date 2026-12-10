@@ -54,7 +54,9 @@ const TABLES = {
     'account!, name!, email, dept, manager_account, kind!, phone, region, ' +
     'contract_start:date, contract_end:date, rating:num, active:bool, note, ' +
     // 帳號中心 office 欄的角色；空白代表還沒開通，登入新系統會被擋
-    'office_role') },
+    'office_role, ' +
+    // source：manual＝在這裡手動新增（沒有帳號中心帳號，例如外部協力、還沒開帳號的人），同步不會停用它
+    'source') },
   clients: { prefix: 'cli', cache: true, columns: cols_(
     'name!, tax_id, industry, address, phone, website, owner_account, tags, note, ' +
     // 主要窗口直接放在客戶資料上，打開客戶就看得到；其他聯絡人放 contacts。
