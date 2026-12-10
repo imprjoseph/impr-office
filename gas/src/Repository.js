@@ -232,10 +232,16 @@ class SheetRepository {
   }
 
   indexHeader_(header) {
-    const index = {};
+    // 表頭是中文名稱（ColumnLabels.js）；還沒改名的舊表頭是英文代碼，兩種都認得。
+    const byText = {};
     (header || []).forEach((name, i) => {
-      const key = String(name).trim();
-      if (key && index[key] === undefined) index[key] = i;
+      const text = String(name).trim();
+      if (text && byText[text] === undefined) byText[text] = i;
+    });
+    const index = {};
+    this.columns.forEach(c => {
+      const at = byText[columnLabel_(this.tableName, c.name)];
+      index[c.name] = at !== undefined ? at : byText[c.name];
     });
     const missing = this.columns.filter(c => index[c.name] === undefined).map(c => c.name);
     if (missing.length) {

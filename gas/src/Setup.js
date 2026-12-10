@@ -58,7 +58,7 @@ function setupSheets() {
 }
 
 function schemaSignature_() {
-  return Object.keys(TABLES).map(n => n + ':' + tableColumns_(TABLES[n]).map(c => c.name).join(',')).join('|');
+  return Object.keys(TABLES).map(n => n + ':' + tableColumns_(TABLES[n]).map(c => c.name + '=' + columnLabel_(n, c.name)).join(',')).join('|');
 }
 
 /**
@@ -100,21 +100,35 @@ function ensureSheet_(ss, def) {
   const header = lastColumn
     ? sheet.getRange(1, 1, 1, lastColumn).getValues()[0].map(h => String(h).trim())
     : [];
-  const missing = columns.filter(c => header.indexOf(c.name) === -1).map(c => c.name);
+  // 表頭用中文名稱；舊的英文代碼表頭就地改名（只改第一列，資料不動）。
+  const table = def.sheet;
+  const renamed = [];
+  columns.forEach(c => {
+    const label = columnLabel_(table, c.name);
+    if (header.indexOf(label) !== -1) return;
+    const at = header.indexOf(c.name);
+    if (at === -1) return;
+    header[at] = label;
+    renamed.push(c.name);
+  });
+  // 一次寫回整列表頭，不逐格呼叫 Sheets
+  if (renamed.length) sheet.getRange(1, 1, 1, header.length).setValues([header.slice()]);
+  const missing = columns.filter(c => header.indexOf(columnLabel_(table, c.name)) === -1).map(c => c.name);
   if (missing.length) {
     // 缺的欄位一律補在最右邊：Repository 依表頭名稱對應，不需要移動既有欄位。
-    sheet.getRange(1, header.length + 1, 1, missing.length).setValues([missing]);
-    missing.forEach(name => header.push(name));
+    const labels = missing.map(name => columnLabel_(table, name));
+    sheet.getRange(1, header.length + 1, 1, labels.length).setValues([labels]);
+    labels.forEach(label => header.push(label));
   }
   const textRanges = columns
     .filter(c => TEXT_FORMAT_TYPES_.indexOf(c.type) !== -1)
     .map(c => {
-      const letter = columnLetter_(header.indexOf(c.name) + 1);
+      const letter = columnLetter_(header.indexOf(columnLabel_(table, c.name)) + 1);
       return letter + ':' + letter;
     });
   if (textRanges.length) sheet.getRangeList(textRanges).setNumberFormat('@');
   if (created) sheet.setFrozenRows(1);
-  return { table: def.sheet, created, addedColumns: missing };
+  return { table: def.sheet, created, addedColumns: missing, renamedColumns: renamed };
 }
 
 /** 讀設定值；settings 分頁沒有就用預設值。 */
