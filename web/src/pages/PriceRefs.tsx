@@ -11,7 +11,7 @@ export default function PriceRefs() {
       {tab === "compare" ? <Compare /> : <CrudPage title="報價參考" sub="廠商留空白的是公司估算價；有填廠商的是該廠商的報價。"
         prefix="priceRef" canWrite listAction="priceRef.list" searchKeys={["item", "type", "vendor_name", "note"]}
         importAction={lk.can("admin", "manager") ? "import.priceRefs" : undefined}
-        importHint="表頭要有「品項」「估價」，可有「類型」「單位」「備註」「廠商」「對客戶報價」。有填廠商的列是廠商報價，沒填的是公司估算價。同品項＋類型＋廠商的會更新單價。"
+        importHint="表頭要有「品項」「估價」，可有「類型」「單位」「備註」「廠商」「對客戶報價」「報價日期」。有填廠商的列是廠商報價，沒填的是公司估算價。同品項＋類型＋廠商的會更新單價。"
         fields={[
           { name: "item", label: "品項", required: true }, { name: "type", label: "類型" },
           { name: "unit_price", label: "成本單價", type: "number" }, { name: "unit", label: "單位（張、座、才…）" },

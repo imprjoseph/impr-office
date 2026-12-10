@@ -64,6 +64,14 @@ module.exports = (test, { assert }) => {
     assert.deepStrictEqual(truss.quotes.map(q => q.vendor_name + ':' + q.unit_price), ['酷我:8000', '金馬行:36000']);
     assert.strictEqual(truss.lowest.supplier_name, '酷我舞台工程有限公司');
     assert.strictEqual(cmp.find(g => g.item === '紅地毯').lowest, null);
+    // 報價日期：西元、斜線、民國都可以；認不得的不填
+    call('boss', 'import.priceRefs', { sheets: [{ name: 'd', rows: [
+      { '品項': '易拉展', '廠商': '酷我', '估價': '365', '報價日期': '2026-12-08' },
+      { '品項': '主持', '廠商': '酷我', '估價': '6600', '報價日期': '115/09/16-19' },
+      { '品項': '花藝', '廠商': '酷我', '估價': '3000', '報價日期': '202/611/11' },
+    ] }] });
+    const dated = call('amy', 'priceRef.list');
+    assert.deepStrictEqual(['易拉展', '主持', '花藝'].map(i => dated.find(x => x.item === i).quoted_at || null).map(d => d && String(d).slice(0, 10)), ['2026-12-08', '2026-09-16', null]);
 
     const { project } = call('hazel', 'project.create', { record: { name: '展覽案', contract_amount: 100000 } });
     call('hazel', 'budget.addLine', { project_id: project.id, record: { category: '場地', item: '總報價', quote_amount: 100000 } });

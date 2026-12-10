@@ -25,6 +25,17 @@ function matchSupplier_(name, suppliers) {
   return partial.length === 1 ? partial[0].id : null;
 }
 
+/** 報價日期：接受 2026-12-08、2026/12/08、民國 115/12/08（只取日期，其餘格式不填）。 */
+function quoteDate_(v) {
+  if (!v) return null;
+  const m = String(v).trim().match(/^(\d{2,4})[-/.](\d{1,2})[-/.](\d{1,2})/);
+  if (!m) return null;
+  const y = Number(m[1]) < 1911 ? Number(m[1]) + 1911 : Number(m[1]);
+  const d = new Date(Date.UTC(y, Number(m[2]) - 1, Number(m[3])));
+  if (d.getUTCMonth() !== Number(m[2]) - 1) return null;
+  return y + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[3]).slice(-2);
+}
+
 const PriceRefService = {
   list() {
     const suppliers = indexBy_(repo_('suppliers').findAll(), 'id');
@@ -73,14 +84,15 @@ const PriceRefService = {
         const qText = pickCol_(row, ['對客戶報價', '對外報價', '建議報價', '售價']);
         const qPrice = qText === null ? null : Number(String(qText).replace(/[,\s元$]/g, ''));
         const rec = { item, type: pickCol_(row, ['類型', '類別']), vendor_name: vendor, unit_price: isFinite(price) ? price : null,
-          quote_price: qText !== null && isFinite(qPrice) ? qPrice : null, unit: pickCol_(row, ['單位']), note: pickCol_(row, ['備註']) };
+          quote_price: qText !== null && isFinite(qPrice) ? qPrice : null, unit: pickCol_(row, ['單位']), note: pickCol_(row, ['備註']),
+          quoted_at: quoteDate_(pickCol_(row, ['報價日期', '日期'])) };
         if (vendor) rec.supplier_id = matchSupplier_(vendor, suppliers);
         Object.keys(rec).forEach(k => { if (rec[k] === null || rec[k] === undefined) delete rec[k]; });
         const cur = existing[priceKey_(rec)];
         if (!cur) { inserts.push(rec); existing[priceKey_(rec)] = rec; return; }
         if (!cur.id) { skipped++; return; }
         const patch = {};
-        ['unit_price', 'quote_price', 'unit', 'note', 'supplier_id'].forEach(k => { if (k in rec && String(cur[k] == null ? '' : cur[k]) !== String(rec[k])) patch[k] = rec[k]; });
+        ['unit_price', 'quote_price', 'unit', 'note', 'supplier_id', 'quoted_at'].forEach(k => { if (k in rec && String(cur[k] == null ? '' : cur[k]) !== String(rec[k])) patch[k] = rec[k]; });
         if (Object.keys(patch).length) patches[cur.id] = patch; else skipped++;
       }));
       if (inserts.length) repo.insertMany(inserts, ctx.account);
