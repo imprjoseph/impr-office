@@ -6,7 +6,7 @@
 
 export interface SheetRows { name: string; header: string[]; rows: Record<string, string>[] }
 
-async function unzip(buf: ArrayBuffer): Promise<Record<string, Uint8Array>> {
+export async function unzip(buf: ArrayBuffer): Promise<Record<string, Uint8Array>> {
   const v = new DataView(buf);
   const bytes = new Uint8Array(buf);
   // 找 End of Central Directory

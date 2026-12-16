@@ -63,6 +63,7 @@ const ProjectService = {
       tasks: sortBy_(tasks, 'due_date').map(t => Object.assign({}, t, { light: taskLight_(t, today) })),
       meetings: sortBy_(repo_('meetings').findWhere(m => m.project_id === id), 'meeting_date').reverse(),
       bookings: repo_('supplier_bookings').findWhere(b => b.project_id === id && b.status !== BOOKING_STATUS.CANCELLED),
+      surveys: SurveyService.forProject(id),
       budget: finance && typeof BudgetService !== 'undefined' ? BudgetService.forProject(id) : null,
       canSeeFinance: finance,
     };
@@ -115,7 +116,7 @@ const ProjectService = {
       if (loans.length) blockers.push(loans.length + ' 筆借用中的資材（請先歸還）');
       if (blockers.length) throw new AppError(ERROR_CODES.VALIDATION, '「' + p.name + '」還有 ' + blockers.join('、') + '，不能刪除；不做了可以改成「暫停」');
       const counts = {};
-      ['project_tasks', 'meetings', 'budget_lines', 'project_changes'].forEach(table => {
+      ['project_tasks', 'meetings', 'budget_lines', 'project_changes', 'site_surveys'].forEach(table => {
         const ids = repo_(table).findWhere(r => r.project_id === id).map(r => r.id);
         repo_(table).markDeletedMany(ids, ctx.account);
         counts[table] = ids.length;

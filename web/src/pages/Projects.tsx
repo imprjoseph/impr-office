@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { SurveyBanner, Surveys } from "./Survey";
 import { call } from "../api";
 import { MeetingList } from "./Meetings";
 import { Badge, Field, Loading, Modal, Page, RecordForm, SavingBadge, Table, Tabs, money, pct, shortDate, todayIso, useAction, useListSave, useLoad, useLookups, useSaveQueue } from "../ui";
@@ -138,6 +139,7 @@ export function ProjectDetail({ id }: { id: string }) {
   const opts = useLoad<any>("project.options");
   const [tab, setTab] = useState("tasks");
   const [editing, setEditing] = useState(false);
+  const [newSurvey, setNewSurvey] = useState(false);
   const { busy, run } = useAction();
   if (!data) return <Page title="專案"><Loading error={error} loading={loading} /></Page>;
   const p = data.project;
@@ -172,8 +174,10 @@ export function ProjectDetail({ id }: { id: string }) {
         <select className="btn" value={p.stage} onChange={e => setStage(e.target.value)} aria-label="執行階段" disabled={busy}>
           {(opts.data?.stages || [p.stage]).map((s: string) => <option key={s}>{s}</option>)}
         </select>
+        <button className="btn" onClick={() => { setNewSurvey(true); setTab("survey"); }}>📋 場勘</button>
         <button className="btn" onClick={() => setEditing(true)}>編輯專案</button>
       </>}>
+      {tab !== "survey" && <SurveyBanner surveys={data.surveys || []} onOpen={() => { setNewSurvey(!(data.surveys || []).length); setTab("survey"); }} />}
       <div className="stats">
         <div className="stat">{p.light ? <Badge text={p.light} /> : <b>—</b>}<span>燈號</span></div>
         <div className="stat"><b>{p.stats.done}/{p.stats.total}</b><span>完成</span></div>
@@ -182,9 +186,10 @@ export function ProjectDetail({ id }: { id: string }) {
         {data.canSeeFinance && <div className="stat"><b className={p.margin_alert ? "red" : ""}>{pct(p.margin_rate)}</b><span>毛利率</span></div>}
         <div className="stat"><b>{lk.nameOf(p.pm_account)}</b><span>PM</span></div>
       </div>
-      <Tabs value={tab} onChange={setTab} tabs={([["tasks", "工作"], ["meetings", "會議"], ["suppliers", "供應商檔期"]] as [string, string][])
+      <Tabs value={tab} onChange={setTab} tabs={([["tasks", "工作"], ["survey", "場勘"], ["meetings", "會議"], ["suppliers", "供應商檔期"]] as [string, string][])
         .concat(data.canSeeFinance ? [["budget", "報價單與毛利"]] : []).concat([["close", "結案"]])} />
       {tab === "tasks" && <Tasks project={p} tasks={data.tasks} options={opts.data} reload={reload} />}
+      {tab === "survey" && <Surveys key={newSurvey ? "new" : "list"} project={p} surveys={data.surveys || []} reload={reload} startNew={newSurvey} />}
       {tab === "meetings" && <Meetings project={p} meetings={data.meetings} reload={reload} />}
       {tab === "suppliers" && <Bookings project={p} bookings={data.bookings} reload={reload} />}
       {tab === "budget" && <Budget project={p} reload={reload} />}

@@ -1,0 +1,229 @@
+import { useRef, useState } from "react";
+import { call } from "../api";
+import { Empty, Field, Modal, RecordForm, useAction, useLookups } from "../ui";
+import { unzip } from "../xlsx";
+import {
+  SURVEY_EVENT_TYPES, SURVEY_EXTRAS, SURVEY_MEASURES, SURVEY_PHOTOS, SURVEY_SECTIONS, SurveyCheck, SurveyItem, SurveyRequirement,
+  parseJson, printSurvey, readRequirementFile, surveyProgress,
+} from "../survey";
+
+const SECTION_NAMES = SURVEY_SECTIONS.map(s => s.title);
+
+export const SURVEY_FIELDS: Field[] = [
+  { name: "survey_date", label: "場勘日期", type: "date", required: true },
+  { name: "location", label: "場勘地點（場地／廳名）", required: true },
+  { name: "venue_address", label: "場地地址", full: true },
+  { name: "venue_contact", label: "場地窗口／電話" },
+  { name: "surveyor_accounts", label: "場勘人員（可多位，用、分開）" },
+  { name: "event_type", label: "活動類型", type: "select", options: SURVEY_EVENT_TYPES },
+  { name: "est_attendance", label: "預估人數", type: "number" },
+];
+
+/** 專案頁的提醒：沒排場勘、或場勘表還沒印，都要看得到。 */
+export function SurveyBanner({ surveys, onOpen }: { surveys: any[]; onOpen: () => void }) {
+  const active = surveys.filter(s => s.status !== "取消");
+  const unprinted = active.filter(s => s.status === "已排定" && !s.printed_at);
+  if (active.length && !unprinted.length) return null;
+  return (
+    <div className="banner warn" role="status">
+      <span>{active.length ? `場勘表還沒印（${unprinted[0].survey_date.replace(/-/g, "/")} ${unprinted[0].location}）。場勘前一定要印出來帶去。` : "這個專案還沒排場勘。每個專案場勘前都要印場勘表。"}</span>
+      <button className="btn" onClick={onOpen}>{active.length ? "前往列印" : "排定場勘"}</button>
+    </div>
+  );
+}
+
+export function Surveys({ project, surveys, reload, startNew }: { project: any; surveys: any[]; reload: () => void; startNew?: boolean }) {
+  const lk = useLookups();
+  const { busy, run } = useAction();
+  const [creating, setCreating] = useState(!!startNew && !surveys.length);
+  const [openId, setOpenId] = useState<string | null>(surveys.length === 1 ? surveys[0].id : null);
+  const create = async (v: any) => {
+    const r = await run(() => call<any>("survey.create", { project_id: project.id, record: v }), "已排定場勘，也加進專案工作");
+    if (r) { setCreating(false); setOpenId(r.id); reload(); }
+  };
+  return (
+    <>
+      <div className="toolbar">
+        <button className="btn primary" onClick={() => setCreating(true)}>＋ 排定場勘</button>
+        <span className="muted">排定後會在「工作」加一項場勘（截止日＝場勘日）。場勘前請先印場勘表帶去。</span>
+      </div>
+      {!surveys.length && <Empty text="還沒有場勘。按「排定場勘」填場勘日期與地點。" />}
+      {surveys.map(s => (
+        <SurveyCard key={s.id} project={project} survey={s} open={openId === s.id} onToggle={() => setOpenId(openId === s.id ? null : s.id)} reload={reload} nameOf={lk.nameOf} />
+      ))}
+      {creating && (
+        <Modal title="排定場勘" onClose={() => setCreating(false)}>
+          <RecordForm fields={SURVEY_FIELDS} seed={{ location: project.venue || "", event_type: SURVEY_EVENT_TYPES.includes(project.project_type) ? project.project_type : null }}
+            onSubmit={create} onCancel={() => setCreating(false)} busy={busy} submitLabel="排定場勘" />
+        </Modal>
+      )}
+    </>
+  );
+}
+
+function SurveyCard({ project, survey, open, onToggle, reload, nameOf }: { project: any; survey: any; open: boolean; onToggle: () => void; reload: () => void; nameOf: (a?: string) => string }) {
+  const { busy, run } = useAction();
+  const [editing, setEditing] = useState(false);
+  const [checks, setChecks] = useState<Record<string, SurveyCheck>>(() => parseJson(survey.checks, {}));
+  const [reqs, setReqs] = useState<SurveyRequirement[]>(() => parseJson(survey.requirements, []));
+  const [concl, setConcl] = useState({ conclusion: survey.conclusion || "", risks: survey.risks || "", next_steps: survey.next_steps || "" });
+  const [dirty, setDirty] = useState(false);
+  const [suggest, setSuggest] = useState<null | { file_name: string; event: any; requirements: (SurveyRequirement & { pick: boolean })[] }>(null);
+  const [reading, setReading] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const progress = surveyProgress(checks);
+
+  const save = async (patch: any, ok = "已儲存") => {
+    const r = await run(() => call<any>("survey.update", { id: survey.id, expectedUpdatedAt: survey.updated_at, patch }), ok);
+    if (r) { setDirty(false); reload(); }
+    return r;
+  };
+  const saveAll = () => save({ checks, requirements: reqs, ...concl });
+  const setCheck = (id: string, patch: SurveyCheck) => { setChecks(c => ({ ...c, [id]: { ...c[id], ...patch } })); setDirty(true); };
+
+  const print = async () => {
+    // 先存再印，紙本和系統一致；開視窗要在使用者點擊當下，所以先印、再記錄列印
+    const current = { ...survey, checks: JSON.stringify(checks), requirements: JSON.stringify(reqs), ...concl };
+    if (!printSurvey(project, current, nameOf)) return;
+    if (dirty) await save({ checks, requirements: reqs, ...concl }, "已儲存");
+    await run(() => call("survey.markPrinted", { id: survey.id }), "已記錄列印");
+    reload();
+  };
+
+  const pickFile = async (f?: File) => {
+    if (!f) return;
+    setReading(true);
+    try {
+      const body = await readRequirementFile(f, unzip);
+      const r = await run(() => call<any>("survey.readRequirements", { project_id: project.id, file_name: f.name, ...body }));
+      if (r) setSuggest({ ...r, requirements: r.requirements.map((x: any) => ({ ...x, pick: true })) });
+    } catch (e) { alert((e as Error).message); }
+    finally { setReading(false); if (fileRef.current) fileRef.current.value = ""; }
+  };
+  const acceptSuggest = async () => {
+    if (!suggest) return;
+    const merged = reqs.concat(suggest.requirements.filter(r => r.pick).map(({ pick, ...r }) => r));
+    const patch: any = { requirements: merged, requirement_file: suggest.file_name };
+    if (!survey.est_attendance && suggest.event.attendance) patch.est_attendance = suggest.event.attendance;
+    const r = await save(patch, "已加入 " + suggest.requirements.filter(x => x.pick).length + " 項特別需求");
+    if (r) { setReqs(merged); setSuggest(null); }
+  };
+  const addReq = () => {
+    const item = prompt("要特別確認的事（例：口譯廂 2 間）");
+    if (!item) return;
+    setReqs(r => r.concat({ section: "紀錄與下一步", item: item.trim() })); setDirty(true);
+  };
+  const removeReq = (i: number) => {
+    setReqs(r => r.filter((_, n) => n !== i));
+    // 勾選結果跟著位置走：刪掉後面的往前移
+    setChecks(c => { const out: Record<string, SurveyCheck> = {}; Object.entries(c).forEach(([k, v]) => {
+      const m = /^r(\d+)$/.exec(k); if (!m) out[k] = v; else if (+m[1] < i) out[k] = v; else if (+m[1] > i) out["r" + (+m[1] - 1)] = v; }); return out; });
+    setDirty(true);
+  };
+  const setStatus = (status: string) => save({ status, checks, requirements: reqs, ...concl }, status === "已完成" ? "場勘完成，專案工作也標成完成" : "已更新");
+  const remove = () => { if (confirm("刪除這次場勘？對應的場勘工作會改成取消。")) run(() => call("survey.delete", { id: survey.id, expectedUpdatedAt: survey.updated_at }), "已刪除").then(r => r && reload()); };
+  const updateInfo = async (v: any) => { if (Object.keys(v).length) { const r = await save(v); if (r) setEditing(false); } else setEditing(false); };
+
+  const rowFor = (i: SurveyItem, extra?: string) => (
+    <tr key={i.id}>
+      <td><b>{i.title}</b>{i.optional && <small className="tag">選填</small>}{extra && <small className="tag">{extra}</small>}{i.hint && <small className="muted block">{i.hint}</small>}</td>
+      <td><CheckState value={checks[i.id]?.state || ""} onChange={state => setCheck(i.id, { state })} /></td>
+      <td><input value={checks[i.id]?.note || ""} onChange={e => setCheck(i.id, { note: e.target.value })} placeholder="備註／量到的數字" aria-label={i.title + " 備註"} /></td>
+    </tr>
+  );
+
+  return (
+    <section className="card">
+      <div className="svy-head">
+        <button className="linklike" onClick={onToggle} aria-expanded={open}>
+          <b>{survey.survey_date.replace(/-/g, "/")}・{survey.location}</b>
+          <small className="muted block">{survey.status}・必查 {progress.done}/{progress.total}・特別需求 {reqs.length} 項・{survey.printed_at ? "已列印 " + new Date(survey.printed_at).toLocaleString("zh-TW", { dateStyle: "short", timeStyle: "short" }) + "（" + nameOf(survey.printed_by) + "）" : <span className="red">場勘表還沒印</span>}</small>
+        </button>
+        <div className="svy-btns">
+          <button className="btn primary" onClick={print} disabled={busy}>🖨 印場勘表</button>
+          {open && <button className="btn" onClick={() => setEditing(true)}>修改日期地點</button>}
+        </div>
+      </div>
+      {open && (
+        <>
+          <h3>需求書特別需求</h3>
+          <div className="toolbar">
+            <button className="btn" onClick={() => fileRef.current?.click()} disabled={reading || busy}>{reading ? "AI 讀取中…（約半分鐘）" : "上傳需求書，AI 挑出特別需求"}</button>
+            <button className="btn" onClick={addReq}>＋ 自己加一項</button>
+            {survey.requirement_file && <span className="muted">來源：{survey.requirement_file}</span>}
+            <input ref={fileRef} type="file" hidden accept=".pdf,.docx,.txt,.md" onChange={e => pickFile(e.target.files?.[0])} />
+          </div>
+          {reqs.length ? (
+            <table className="svy-table"><tbody>{reqs.map((r, i) => (
+              <tr key={i}>
+                <td><b>{r.item}</b><small className="tag">{r.section}</small>{(r.detail || r.source) && <small className="muted block">{r.detail}{r.source ? "（" + r.source + "）" : ""}</small>}</td>
+                <td><CheckState value={checks["r" + i]?.state || ""} onChange={state => setCheck("r" + i, { state })} /></td>
+                <td><input value={checks["r" + i]?.note || ""} onChange={e => setCheck("r" + i, { note: e.target.value })} placeholder="現場確認結果" aria-label={r.item + " 結果"} /></td>
+                <td><button className="btn danger-link" onClick={() => removeReq(i)} aria-label={"移除 " + r.item}>移除</button></td>
+              </tr>
+            ))}</tbody></table>
+          ) : <p className="muted">還沒有特別需求。上傳需求書（PDF、Word），AI 會列出場勘要特別確認的事，你勾選後加入；印場勘表時放在最前面。</p>}
+
+          <h3>必拍照片（10 張）</h3>
+          <table className="svy-table"><tbody>{SURVEY_PHOTOS.map(i => rowFor(i))}</tbody></table>
+          <h3>必量尺寸（10 項・cm）</h3>
+          <table className="svy-table"><tbody>{SURVEY_MEASURES.map(i => rowFor(i))}</tbody></table>
+          <h3>依活動類型加拍／加量（有才勾）</h3>
+          <table className="svy-table"><tbody>{SURVEY_EXTRAS.map(i => rowFor(i, i.when))}</tbody></table>
+          {SURVEY_SECTIONS.map((s, n) => (
+            <div key={s.id}>
+              <h3>{n + 1}. {s.title}</h3>
+              <table className="svy-table"><tbody>{s.items.map(i => rowFor(i))}</tbody></table>
+            </div>
+          ))}
+          <h3>場勘結論</h3>
+          <div className="svy-concl">
+            <label className="full">結論：場地是否適用<textarea value={concl.conclusion} onChange={e => { setConcl({ ...concl, conclusion: e.target.value }); setDirty(true); }} placeholder="一句話即可，例：空間可行，舞台需延伸。" /></label>
+            <label className="full">主要風險<textarea value={concl.risks} onChange={e => { setConcl({ ...concl, risks: e.target.value }); setDirty(true); }} placeholder="例：卸貨區共用，進場需錯開。" /></label>
+            <label className="full">下一步（負責人／期限）<textarea value={concl.next_steps} onChange={e => { setConcl({ ...concl, next_steps: e.target.value }); setDirty(true); }} placeholder="例：小明 12/18 前追平面圖。" /></label>
+          </div>
+          <div className="svy-actions">
+            <div className="svy-btns">
+              <button className="btn primary" onClick={saveAll} disabled={busy || !dirty}>{dirty ? "儲存" : "已儲存"}</button>
+              {survey.status !== "已完成" && <button className="btn" onClick={() => setStatus("已完成")} disabled={busy}>場勘完成</button>}
+              {survey.status === "已完成" && <button className="btn" onClick={() => setStatus("已排定")} disabled={busy}>改回已排定</button>}
+            </div>
+            <button className="btn danger-link" onClick={remove} disabled={busy}>刪除這次場勘</button>
+          </div>
+        </>
+      )}
+      {editing && (
+        <Modal title="修改場勘" onClose={() => setEditing(false)}>
+          <RecordForm fields={SURVEY_FIELDS} initial={survey} onSubmit={updateInfo} onCancel={() => setEditing(false)} busy={busy} />
+        </Modal>
+      )}
+      {suggest && (
+        <Modal title={"需求書的特別需求：" + suggest.file_name} onClose={() => setSuggest(null)} wide>
+          <p className="muted">AI 從需求書挑出場勘要確認的事。請核對後勾選要加入的項目（可以改分類）。{suggest.event.attendance ? "需求書人數：" + suggest.event.attendance + " 人。" : ""}{suggest.event.venue ? "場地：" + suggest.event.venue + "。" : ""}</p>
+          {suggest.requirements.length ? (
+            <table className="svy-table"><tbody>{suggest.requirements.map((r, i) => (
+              <tr key={i}>
+                <td><input type="checkbox" checked={r.pick} aria-label={"加入 " + r.item} onChange={e => setSuggest({ ...suggest, requirements: suggest.requirements.map((x, n) => n === i ? { ...x, pick: e.target.checked } : x) })} /></td>
+                <td><b>{r.item}</b><small className="muted block">{r.detail}{r.source ? "（" + r.source + "）" : ""}</small></td>
+                <td><select value={r.section} aria-label="分類" onChange={e => setSuggest({ ...suggest, requirements: suggest.requirements.map((x, n) => n === i ? { ...x, section: e.target.value } : x) })}>
+                  {SECTION_NAMES.map(n => <option key={n}>{n}</option>)}</select></td>
+              </tr>
+            ))}</tbody></table>
+          ) : <p>需求書裡沒有找到場勘要特別確認的事。</p>}
+          <div className="svy-btns">
+            <button className="btn primary" onClick={acceptSuggest} disabled={busy || !suggest.requirements.some(r => r.pick)}>加入勾選的 {suggest.requirements.filter(r => r.pick).length} 項</button>
+            <button className="btn" onClick={() => setSuggest(null)}>取消</button>
+          </div>
+        </Modal>
+      )}
+    </section>
+  );
+}
+
+function CheckState({ value, onChange }: { value: string; onChange: (v: any) => void }) {
+  return (
+    <select value={value} onChange={e => onChange(e.target.value)} aria-label="檢核結果" className={value === "pending" ? "red" : ""}>
+      <option value="">未確認</option><option value="ok">☑ 已確認</option><option value="pending">⚑ 待確認</option><option value="na">— 不適用</option>
+    </select>
+  );
+}

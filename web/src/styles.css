@@ -275,3 +275,17 @@ tr.pending td { opacity: .55; }
 .exp-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0 10px; }
 .exp-filter label { display: inline-flex; align-items: center; gap: 6px; }
 .exp-filter input[type=date] { padding: 5px 8px; }
+
+/* 場勘 */
+.banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 14px; border-radius: var(--radius); margin-bottom: 14px; }
+.banner.warn { background: #fff4e5; border: 1px solid #f3c98b; color: #7a4a00; }
+.tag { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px dashed var(--line); border-radius: 99px; font-size: .75rem; color: var(--muted); font-weight: 400; }
+.linklike { background: none; border: 0; padding: 0; font: inherit; text-align: left; cursor: pointer; color: inherit; }
+.svy-head, .svy-actions { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+.svy-btns { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.svy-actions { position: sticky; bottom: 0; background: var(--card); padding: 10px 0; border-top: 1px solid var(--line); margin-top: 12px; }
+.svy-table td:first-child { width: 50%; }
+.svy-table td input { width: 100%; }
+.svy-concl { display: grid; gap: 10px; }
+.svy-concl label { display: grid; gap: 4px; }
+@media (max-width: 720px) { .svy-table tr { display: grid; grid-template-columns: 1fr; } .svy-table td:first-child { width: auto; } .svy-table td { border-bottom: 0; padding: 4px 8px; } .svy-table tr { border-bottom: 1px solid var(--line); padding: 6px 0; } }

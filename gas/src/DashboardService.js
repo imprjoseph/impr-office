@@ -17,6 +17,8 @@ const DashboardService = {
       thisWeek: open.filter(p => p.start_date && p.start_date <= weekEnd && (p.end_date || p.start_date) >= today),
       lights: { red: open.filter(p => p.light === '紅燈').length, yellow: open.filter(p => p.light === '黃燈').length, green: open.filter(p => p.light === '綠燈').length },
       tenders: TenderService.dueFor(ctx.account, today),
+      // 場勘表還沒印（含還沒排場勘）：主管看全部，其他人看自己當 PM 的
+      surveys: SurveyService.unprinted().filter(x => ctx.role === ROLES.ADMIN || ctx.role === ROLES.MANAGER || x.pm_account === ctx.account),
       myExpenses: ExpenseService.list('mine', ctx).filter(e => e.status !== EXPENSE_STATUS.PAID).slice(0, 10),
       myLoans: InventoryService.loans().filter(l => l.borrower_account === ctx.account && l.status === LOAN_STATUS.OUT),
       approvals: null,

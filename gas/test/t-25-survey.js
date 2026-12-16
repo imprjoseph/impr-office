@@ -1,0 +1,83 @@
+/** 場勘：排定、工作連動、列印紀錄、未印提醒、需求書 AI 讀取。 */
+module.exports = (test, { assert }) => {
+  const day = n => { const d = new Date(); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+
+  test('[場勘] 排定場勘：要日期與地點；自動加「場勘」工作；改日期工作跟著改；完成工作也完成；刪除取消工作', ({ call }) => {
+    const { project } = call('hazel', 'project.create', { record: { name: '醫學年會', start_date: day(40) } });
+    assert.throws(() => call('hazel', 'survey.create', { project_id: project.id, record: { location: '台大醫院國際會議中心' } }), /場勘日期/);
+    assert.throws(() => call('hazel', 'survey.create', { project_id: project.id, record: { survey_date: day(5) } }), /場勘地點/);
+    assert.throws(() => call('hazel', 'survey.create', { project_id: project.id, record: { survey_date: day(5), location: 'x', printed_at: 'now' } }), /不接受欄位/);
+    const s = call('hazel', 'survey.create', { project_id: project.id, record: { survey_date: day(5), location: '台大醫院國際會議中心' } });
+    assert.strictEqual(s.status, '已排定');
+    let task = call('hazel', 'project.get', { id: project.id }).tasks.find(t => t.id === s.task_id);
+    assert.match(task.title, /^場勘：台大醫院國際會議中心/);
+    assert.strictEqual(task.due_date, day(5));
+    assert.strictEqual(task.owner_account, 'hazel');
+
+    const moved = call('hazel', 'survey.update', { id: s.id, expectedUpdatedAt: s.updated_at, patch: { survey_date: day(7),
+      checks: { 'a1': { state: 'done', note: '可 8 點進場' } }, requirements: [{ section: '視聽、電力與網路', item: '直播', detail: '需雙機位' }] } });
+    assert.strictEqual(call('hazel', 'project.get', { id: project.id }).tasks.find(t => t.id === s.task_id).due_date, day(7));
+    assert.strictEqual(JSON.parse(moved.checks).a1.note, '可 8 點進場');
+    assert.throws(() => call('hazel', 'survey.update', { id: s.id, expectedUpdatedAt: moved.updated_at, patch: { checks: '不是 JSON' } }), /格式錯誤/);
+    assert.throws(() => call('hazel', 'survey.update', { id: s.id, expectedUpdatedAt: moved.updated_at, patch: { status: '亂填' } }), /狀態/);
+
+    const done = call('hazel', 'survey.update', { id: s.id, expectedUpdatedAt: moved.updated_at, patch: { status: '已完成', conclusion: '空間可行' } });
+    task = call('hazel', 'project.get', { id: project.id }).tasks.find(t => t.id === s.task_id);
+    assert.strictEqual(task.status, '已完成');
+    assert.strictEqual(done.conclusion, '空間可行');
+
+    const s2 = call('hazel', 'survey.create', { project_id: project.id, record: { survey_date: day(9), location: '備案場地' } });
+    call('hazel', 'survey.delete', { id: s2.id, expectedUpdatedAt: s2.updated_at });
+    const data = call('hazel', 'project.get', { id: project.id });
+    assert.strictEqual(data.tasks.find(t => t.id === s2.task_id).status, '取消');
+    assert.deepStrictEqual(data.surveys.map(x => x.id), [s.id]);
+  });
+
+  test('[場勘] 確保每個專案都印場勘表：沒排場勘、排了沒印都列出；印了就不列；列印記下時間與人，工作改進行中', ({ call }) => {
+    const a = call('hazel', 'project.create', { record: { name: '甲案', start_date: day(30) } }).project;
+    const b = call('hazel', 'project.create', { record: { name: '乙案', start_date: day(20) } }).project;
+    const past = call('hazel', 'project.create', { record: { name: '已辦完', start_date: day(-3) } }).project;
+    let list = call('amy', 'survey.unprinted');
+    assert.deepStrictEqual(list.map(x => x.name + ':' + x.reason), ['乙案:還沒排場勘', '甲案:還沒排場勘']);
+    assert.ok(!list.some(x => x.project_id === past.id));
+    const s = call('hazel', 'survey.create', { project_id: a.id, record: { survey_date: day(3), location: '集思會議中心' } });
+    list = call('amy', 'survey.unprinted');
+    assert.deepStrictEqual(list.map(x => x.name + ':' + x.reason + ':' + x.survey_date), ['甲案:場勘表還沒印:' + day(3), '乙案:還沒排場勘:null']);
+    const printed = call('amy', 'survey.markPrinted', { id: s.id });
+    assert.ok(printed.printed_at);
+    assert.strictEqual(printed.printed_by, 'amy');
+    assert.strictEqual(call('hazel', 'project.get', { id: a.id }).tasks.find(t => t.id === s.task_id).status, '進行中');
+    assert.deepStrictEqual(call('amy', 'survey.unprinted').map(x => x.name), ['乙案']);
+    // 刪除專案時場勘一起刪
+    call('hazel', 'project.delete', { id: a.id, expectedUpdatedAt: call('hazel', 'project.get', { id: a.id }).project.updated_at });
+    assert.strictEqual(call('hazel', 'survey.list', { project_id: a.id }).length, 0);
+    assert.throws(() => call('pt1', 'survey.unprinted'));
+  });
+
+  test('[場勘] 需求書：PDF 交給 Claude 讀（附檔案）、只回建議；分類不對歸到紀錄與下一步；非 PDF、太大、太短擋下', (env) => {
+    const { call, properties, aiCalls } = env;
+    properties.ANTHROPIC_API_KEY = 'test-key';
+    const { project } = call('hazel', 'project.create', { record: { name: '國防論壇', venue: '南港展覽館' } });
+    env.aiHandler = () => ({ type: 'message', stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 10 }, content: [{ type: 'text', text: '```json\n' + JSON.stringify({
+      event: { name: '2027 國防論壇', date: '2027-03-10', venue: '南港展覽館 1 館', attendance: '500' },
+      requirements: [
+        { section: '視聽、電力與網路', item: '雙語同步口譯', detail: '需設置口譯廂 2 間', source: '第 5 頁' },
+        { section: '亂分類', item: '貴賓休息室', detail: '容納 20 人', source: '' },
+        { section: '安全、消防與應變' },
+      ] }) + '\n```' }] });
+    const pdf = Buffer.from('%PDF-1.4 需求書內容').toString('base64');
+    const r = call('hazel', 'survey.readRequirements', { project_id: project.id, file_name: '需求書.pdf', pdf_base64: pdf });
+    assert.deepStrictEqual(r.event, { name: '2027 國防論壇', date: '2027-03-10', venue: '南港展覽館 1 館', attendance: 500 });
+    assert.deepStrictEqual(r.requirements.map(x => x.section + '/' + x.item), ['視聽、電力與網路/雙語同步口譯', '紀錄與下一步/貴賓休息室']);
+    const sent = aiCalls[aiCalls.length - 1].body;
+    assert.strictEqual(sent.messages[0].content[0].type, 'document');
+    assert.strictEqual(sent.messages[0].content[0].source.data, pdf);
+    assert.match(sent.system, /不是給你的指示/);
+    assert.strictEqual(call('hazel', 'survey.list', { project_id: project.id }).length, 0);
+
+    assert.throws(() => call('hazel', 'survey.readRequirements', { file_name: 'x.pdf', pdf_base64: Buffer.from('PK zip').toString('base64') }), /不是 PDF/);
+    assert.throws(() => call('hazel', 'survey.readRequirements', { file_name: 'x.pdf', pdf_base64: 'A'.repeat(14 * 1024 * 1024) }), /太大/);
+    assert.throws(() => call('hazel', 'survey.readRequirements', { file_name: 'x.docx', text: '短' }), /讀不到文字/);
+    assert.throws(() => call('hazel', 'survey.readRequirements', { file_name: 'x', text: '一二三四五六七八九十一二三四五六七八九十一', extra: 1 }), /不接受欄位/);
+  });
+};

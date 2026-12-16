@@ -113,6 +113,10 @@ const TABLES = {
     // 報價單欄位：總價 = 單價 × 數量；quote_amount（對客戶的金額）= 優惠價，沒有優惠價就是總價
     'spec, description, unit_price:num, quantity:num, unit, discount_price:num') },
   // 報價參考：公司估算單價（vendor_name 空白）與各廠商報價，做預算時帶入。
+  // 場勘：每個專案場勘前要印場勘表帶去。requirements＝需求書的特別需求、checks＝逐項勾選，都是 JSON 文字。
+  site_surveys: { prefix: 'svy', cache: false, columns: cols_(
+    'project_id!, survey_date:date!, location!, venue_address, venue_contact, surveyor_accounts, event_type, est_attendance:num, ' +
+    'requirement_file, requirements, checks, conclusion, risks, next_steps, status!, printed_at:dt, printed_by, task_id') },
   price_refs: { prefix: 'prc', cache: false, columns: cols_(
     'item!, type, vendor_name, supplier_id, unit_price:num, unit, note, quoted_at:date, ' +
     // 對客戶報價參考單價（填在公司估算那一列）；做預算時帶入「報價」欄
