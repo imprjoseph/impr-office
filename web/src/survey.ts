@@ -6,7 +6,7 @@
 export interface SurveyItem { id: string; title: string; hint: string; optional?: boolean; place?: "in" | "out" }
 export interface SurveySection { id: string; title: string; items: SurveyItem[] }
 export interface SurveyRequirement { section: string; item: string; detail?: string; source?: string }
-export interface SurveyCheck { state?: "" | "ok" | "pending" | "na"; note?: string }
+export interface SurveyCheck { state?: "" | "ok" | "pending" | "na"; note?: string; by?: string; at?: string }
 
 export const SURVEY_EVENT_TYPES = ["會議", "典禮", "展覽", "園遊會", "戶外活動", "其他"];
 export const SURVEY_SETTINGS = ["室內", "室外", "室內＋室外"];

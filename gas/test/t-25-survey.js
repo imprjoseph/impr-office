@@ -82,4 +82,31 @@ module.exports = (test, { assert }) => {
     assert.throws(() => call('hazel', 'survey.readRequirements', { file_name: 'x.docx', text: '短' }), /讀不到文字/);
     assert.throws(() => call('hazel', 'survey.readRequirements', { file_name: 'x', text: '一二三四五六七八九十一二三四五六七八九十一', extra: 1 }), /不接受欄位/);
   });
+
+  test('[場勘] 線上勾選：一項一項存、多人同時勾不衝突、記下誰勾的；代碼與狀態要正確；不影響其他欄位', ({ call }) => {
+    const { project } = call('hazel', 'project.create', { record: { name: '園遊會' } });
+    const s = call('hazel', 'survey.create', { project_id: project.id, record: { survey_date: day(2), location: '大安森林公園', venue_setting: '室外' } });
+    // 兩人拿著同一個舊版本，各勾各的
+    call('hazel', 'survey.setCheck', { id: s.id, key: 'so1', value: { state: 'ok' } });
+    const r = call('amy', 'survey.setCheck', { id: s.id, key: 'mo1', value: { state: 'pending', note: '長 80m × 寬 40m' } });
+    assert.deepStrictEqual(Object.keys(r.checks).sort(), ['mo1', 'so1']);
+    assert.strictEqual(r.checks.so1.by, 'hazel');
+    assert.strictEqual(r.checks.mo1.by, 'amy');
+    // 只改備註，狀態留著
+    const r2 = call('hazel', 'survey.setCheck', { id: s.id, key: 'mo1', value: { note: '長 82m' } });
+    assert.deepStrictEqual([r2.checks.mo1.state, r2.checks.mo1.note, r2.checks.mo1.by], ['pending', '長 82m', 'hazel']);
+    // 之前的版本號照樣能存結論（勾選沒有搶走樂觀鎖的人要重整）
+    const got = call('hazel', 'survey.get', { id: s.id });
+    assert.strictEqual(got.project.name, '園遊會');
+    assert.strictEqual(got.project.contract_amount, undefined);
+    const cur = got.survey;
+    assert.strictEqual(cur.updated_at, r2.updated_at);
+    call('hazel', 'survey.update', { id: s.id, expectedUpdatedAt: cur.updated_at, patch: { conclusion: '可行' } });
+    assert.strictEqual(JSON.parse(call('hazel', 'survey.get', { id: s.id }).survey.checks).so1.state, 'ok');
+    assert.throws(() => call('hazel', 'survey.setCheck', { id: s.id, key: '<x>', value: { state: 'ok' } }), /代碼/);
+    assert.throws(() => call('hazel', 'survey.setCheck', { id: s.id, key: 'so1', value: { state: 'yes' } }), /檢核結果/);
+    assert.throws(() => call('hazel', 'survey.setCheck', { id: s.id, key: 'so1', value: { by: 'boss' } }), /不接受欄位/);
+    assert.throws(() => call('hazel', 'survey.setCheck', { id: s.id, key: 'so1', value: {} }), /沒有要更新/);
+    assert.throws(() => call('pt1', 'survey.setCheck', { id: s.id, key: 'so1', value: { state: 'ok' } }));
+  });
 };

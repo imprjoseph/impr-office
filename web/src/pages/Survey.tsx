@@ -1,6 +1,6 @@
-import { useRef, useState } from "react";
-import { call } from "../api";
-import { Empty, Field, Modal, RecordForm, useAction, useLookups } from "../ui";
+import { useCallback, useRef, useState } from "react";
+import { ApiError, call } from "../api";
+import { Empty, Field, Modal, RecordForm, useAction, useLookups, useToast } from "../ui";
 import { unzip } from "../xlsx";
 import {
   SURVEY_EVENT_TYPES, SURVEY_EXTRAS, SURVEY_SETTINGS, forSetting, SURVEY_MEASURES, SURVEY_PHOTOS, SURVEY_SECTIONS, SurveyCheck, SurveyItem, SurveyRequirement,
@@ -8,6 +8,44 @@ import {
 } from "../survey";
 
 const SECTION_NAMES = SURVEY_SECTIONS.map(s => s.title);
+
+/** 線上勾選連結（登入後直接開到這次場勘的勾選頁）。 */
+export const surveyLink = (id: string) => location.origin + location.pathname + "#/survey/" + id;
+
+/**
+ * 勾選一項就存一項（survey.setCheck 在後端合併），多人同時在現場勾不會互相蓋掉。
+ * 狀態改了馬上存；備註打完離開欄位才存。存完拿回別人剛勾的結果一起顯示。
+ */
+export function useSurveyChecks(surveyId: string, initial: string | null | undefined, version: string) {
+  const toast = useToast();
+  const [checks, setChecks] = useState<Record<string, SurveyCheck>>(() => parseJson(initial, {}));
+  const ver = useRef(version);
+  const [saving, setSaving] = useState(0);
+  const editing = useRef<string | null>(null);
+  const merge = useCallback((server: Record<string, SurveyCheck>, v: string) => {
+    ver.current = v;
+    // 正在打字的那一格先不蓋掉
+    setChecks(c => { const k = editing.current; return k && c[k] ? { ...server, [k]: { ...server[k], note: c[k].note } } : server; });
+  }, []);
+  const commit = useCallback(async (id: string, value: SurveyCheck) => {
+    setSaving(n => n + 1);
+    try {
+      const r = await call<any>("survey.setCheck", { id: surveyId, key: id, value });
+      merge(r.checks, r.updated_at);
+    } catch (e) { toast((e as Error).message || "沒存到，請再試一次", "err"); }
+    finally { setSaving(n => n - 1); }
+  }, [surveyId, merge, toast]);
+  const setState = (id: string, state: SurveyCheck["state"]) => { setChecks(c => ({ ...c, [id]: { ...c[id], state } })); commit(id, { state }); };
+  const setNote = (id: string, note: string) => { editing.current = id; setChecks(c => ({ ...c, [id]: { ...c[id], note } })); };
+  const latest = useRef(checks);
+  latest.current = checks;
+  const noteDone = (id: string, before?: string) => {
+    editing.current = null;
+    const note = latest.current[id]?.note || "";
+    if (note !== (before || "")) commit(id, { note });
+  };
+  return { checks, setChecks, setState, setNote, noteDone, merge, ver, saving: saving > 0 };
+}
 
 export const SURVEY_FIELDS: Field[] = [
   { name: "survey_date", label: "場勘日期", type: "date", required: true },
@@ -66,7 +104,10 @@ export function Surveys({ project, surveys, reload, startNew }: { project: any; 
 function SurveyCard({ project, survey, open, onToggle, reload, nameOf }: { project: any; survey: any; open: boolean; onToggle: () => void; reload: () => void; nameOf: (a?: string) => string }) {
   const { busy, run } = useAction();
   const [editing, setEditing] = useState(false);
-  const [checks, setChecks] = useState<Record<string, SurveyCheck>>(() => parseJson(survey.checks, {}));
+  const toast = useToast();
+  const sc = useSurveyChecks(survey.id, survey.checks, survey.updated_at);
+  const { checks } = sc;
+  const loaded = useRef({ requirements: survey.requirements || "", conclusion: survey.conclusion || "", risks: survey.risks || "", next_steps: survey.next_steps || "" });
   const [reqs, setReqs] = useState<SurveyRequirement[]>(() => parseJson(survey.requirements, []));
   const [concl, setConcl] = useState({ conclusion: survey.conclusion || "", risks: survey.risks || "", next_steps: survey.next_steps || "" });
   const [dirty, setDirty] = useState(false);
@@ -76,19 +117,39 @@ function SurveyCard({ project, survey, open, onToggle, reload, nameOf }: { proje
   const setting = survey.venue_setting || null;
   const progress = surveyProgress(checks, setting);
 
+  // 勾選是一項一項存的，版本號會一直變；別人只動了勾選時，自動拿新版本再存一次（需求書、結論被別人改過才擋）
+  const update = async (patch: any) => {
+    try { return await call<any>("survey.update", { id: survey.id, expectedUpdatedAt: sc.ver.current, patch }); }
+    catch (e) {
+      if ((e as ApiError).code !== "CONFLICT_ERROR") throw e;
+      const { survey: cur } = await call<any>("survey.get", { id: survey.id });
+      const same = (Object.keys(loaded.current) as (keyof typeof loaded.current)[]).every(k => (cur[k] || "") === loaded.current[k]);
+      if (!same) throw e;
+      return call<any>("survey.update", { id: survey.id, expectedUpdatedAt: cur.updated_at, patch });
+    }
+  };
   const save = async (patch: any, ok = "已儲存") => {
-    const r = await run(() => call<any>("survey.update", { id: survey.id, expectedUpdatedAt: survey.updated_at, patch }), ok);
-    if (r) { setDirty(false); reload(); }
+    const r = await run(() => update(patch), ok);
+    if (r) {
+      setDirty(false); sc.ver.current = r.updated_at;
+      // 記住自己存過的內容，下次比對「別人有沒有改」才準
+      (Object.keys(loaded.current) as (keyof typeof loaded.current)[]).forEach(k => { if (k in patch) loaded.current[k] = r[k] || ""; });
+      reload();
+    }
     return r;
   };
-  const saveAll = () => save({ checks, requirements: reqs, ...concl });
-  const setCheck = (id: string, patch: SurveyCheck) => { setChecks(c => ({ ...c, [id]: { ...c[id], ...patch } })); setDirty(true); };
+  const saveAll = () => save({ requirements: reqs, ...concl });
+  const copyLink = async () => {
+    const url = surveyLink(survey.id);
+    try { await navigator.clipboard.writeText(url); toast("已複製連結，貼給同仁就能在手機上勾選"); }
+    catch { prompt("複製這個連結給同仁：", url); }
+  };
 
   const print = async () => {
     // 先存再印，紙本和系統一致；開視窗要在使用者點擊當下，所以先印、再記錄列印
     const current = { ...survey, checks: JSON.stringify(checks), requirements: JSON.stringify(reqs), ...concl };
     if (!printSurvey(project, current, nameOf)) return;
-    if (dirty) await save({ checks, requirements: reqs, ...concl }, "已儲存");
+    if (dirty) await save({ requirements: reqs, ...concl }, "已儲存");
     await run(() => call("survey.markPrinted", { id: survey.id }), "已記錄列印");
     reload();
   };
@@ -111,27 +172,30 @@ function SurveyCard({ project, survey, open, onToggle, reload, nameOf }: { proje
     const r = await save(patch, "已加入 " + suggest.requirements.filter(x => x.pick).length + " 項特別需求");
     if (r) { setReqs(merged); setSuggest(null); }
   };
-  const addReq = () => {
+  const addReq = async () => {
     const item = prompt("要特別確認的事（例：口譯廂 2 間）");
     if (!item) return;
-    setReqs(r => r.concat({ section: "紀錄與下一步", item: item.trim() })); setDirty(true);
+    const merged = reqs.concat({ section: "紀錄與下一步", item: item.trim() });
+    // 馬上存，線上勾選的同仁才看得到這一項
+    if (await save({ requirements: merged }, "已加入")) { setReqs(merged); }
   };
-  const removeReq = (i: number) => {
-    setReqs(r => r.filter((_, n) => n !== i));
+  const removeReq = async (i: number) => {
+    const merged = reqs.filter((_, n) => n !== i);
     // 勾選結果跟著位置走：刪掉後面的往前移
-    setChecks(c => { const out: Record<string, SurveyCheck> = {}; Object.entries(c).forEach(([k, v]) => {
-      const m = /^r(\d+)$/.exec(k); if (!m) out[k] = v; else if (+m[1] < i) out[k] = v; else if (+m[1] > i) out["r" + (+m[1] - 1)] = v; }); return out; });
-    setDirty(true);
+    const out: Record<string, SurveyCheck> = {};
+    Object.entries(checks).forEach(([k, v]) => {
+      const m = /^r(\d+)$/.exec(k); if (!m) out[k] = v; else if (+m[1] < i) out[k] = v; else if (+m[1] > i) out["r" + (+m[1] - 1)] = v; });
+    if (await save({ requirements: merged, checks: out }, "已移除")) { setReqs(merged); sc.setChecks(out); }
   };
-  const setStatus = (status: string) => save({ status, checks, requirements: reqs, ...concl }, status === "已完成" ? "場勘完成，專案工作也標成完成" : "已更新");
+  const setStatus = (status: string) => save({ status, requirements: reqs, ...concl }, status === "已完成" ? "場勘完成，專案工作也標成完成" : "已更新");
   const remove = () => { if (confirm("刪除這次場勘？對應的場勘工作會改成取消。")) run(() => call("survey.delete", { id: survey.id, expectedUpdatedAt: survey.updated_at }), "已刪除").then(r => r && reload()); };
   const updateInfo = async (v: any) => { if (Object.keys(v).length) { const r = await save(v); if (r) setEditing(false); } else setEditing(false); };
 
   const rowFor = (i: SurveyItem, extra?: string) => (
     <tr key={i.id}>
       <td><b>{i.title}</b>{i.optional && <small className="tag">選填</small>}{i.place === "out" && <small className="tag">室外</small>}{extra && <small className="tag">{extra}</small>}{i.hint && <small className="muted block">{i.hint}</small>}</td>
-      <td><CheckState value={checks[i.id]?.state || ""} onChange={state => setCheck(i.id, { state })} /></td>
-      <td><input value={checks[i.id]?.note || ""} onChange={e => setCheck(i.id, { note: e.target.value })} placeholder="備註／量到的數字" aria-label={i.title + " 備註"} /></td>
+      <td><CheckState value={checks[i.id]?.state || ""} onChange={state => sc.setState(i.id, state)} /></td>
+      <td><NoteInput sc={sc} id={i.id} placeholder="備註／量到的數字" label={i.title + " 備註"} /></td>
     </tr>
   );
 
@@ -144,6 +208,7 @@ function SurveyCard({ project, survey, open, onToggle, reload, nameOf }: { proje
         </button>
         <div className="svy-btns">
           <button className="btn primary" onClick={print} disabled={busy}>🖨 印場勘表</button>
+          <button className="btn" onClick={copyLink}>🔗 線上勾選連結</button>
           {open && <button className="btn" onClick={() => setEditing(true)}>修改日期地點</button>}
         </div>
       </div>
@@ -161,8 +226,8 @@ function SurveyCard({ project, survey, open, onToggle, reload, nameOf }: { proje
             <table className="svy-table"><tbody>{reqs.map((r, i) => (
               <tr key={i}>
                 <td><b>{r.item}</b><small className="tag">{r.section}</small>{(r.detail || r.source) && <small className="muted block">{r.detail}{r.source ? "（" + r.source + "）" : ""}</small>}</td>
-                <td><CheckState value={checks["r" + i]?.state || ""} onChange={state => setCheck("r" + i, { state })} /></td>
-                <td><input value={checks["r" + i]?.note || ""} onChange={e => setCheck("r" + i, { note: e.target.value })} placeholder="現場確認結果" aria-label={r.item + " 結果"} /></td>
+                <td><CheckState value={checks["r" + i]?.state || ""} onChange={state => sc.setState("r" + i, state)} /></td>
+                <td><NoteInput sc={sc} id={"r" + i} placeholder="現場確認結果" label={r.item + " 結果"} /></td>
                 <td><button className="btn danger-link" onClick={() => removeReq(i)} aria-label={"移除 " + r.item}>移除</button></td>
               </tr>
             ))}</tbody></table>
@@ -188,7 +253,7 @@ function SurveyCard({ project, survey, open, onToggle, reload, nameOf }: { proje
           </div>
           <div className="svy-actions">
             <div className="svy-btns">
-              <button className="btn primary" onClick={saveAll} disabled={busy || !dirty}>{dirty ? "儲存" : "已儲存"}</button>
+              <button className="btn primary" onClick={saveAll} disabled={busy || !dirty}>{dirty ? "儲存結論" : sc.saving ? "勾選儲存中…" : "已儲存（勾選會自動存）"}</button>
               {survey.status !== "已完成" && <button className="btn" onClick={() => setStatus("已完成")} disabled={busy}>場勘完成</button>}
               {survey.status === "已完成" && <button className="btn" onClick={() => setStatus("已排定")} disabled={busy}>改回已排定</button>}
             </div>
@@ -222,6 +287,12 @@ function SurveyCard({ project, survey, open, onToggle, reload, nameOf }: { proje
       )}
     </section>
   );
+}
+
+function NoteInput({ sc, id, placeholder, label }: { sc: ReturnType<typeof useSurveyChecks>; id: string; placeholder: string; label: string }) {
+  const before = useRef<string | undefined>(undefined);
+  return <input value={sc.checks[id]?.note || ""} placeholder={placeholder} aria-label={label}
+    onFocus={() => { before.current = sc.checks[id]?.note; }} onChange={e => sc.setNote(id, e.target.value)} onBlur={() => sc.noteDone(id, before.current)} />;
 }
 
 function CheckState({ value, onChange }: { value: string; onChange: (v: any) => void }) {

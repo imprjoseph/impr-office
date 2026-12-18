@@ -11,6 +11,7 @@ import { Login, PasswordModal } from "./pages/Login";
 import { clearLoadMemo, LookupProvider, ToastProvider, useLookups } from "./ui";
 import Dashboard from "./pages/Dashboard";
 import { ProjectDetail, ProjectList } from "./pages/Projects";
+import { SurveyLink } from "./pages/SurveyLink";
 import Tenders from "./pages/Tenders";
 import PublicTenders from "./pages/PublicTenders";
 import Media from "./pages/Media";
@@ -86,6 +87,7 @@ function Shell() {
     switch (route) {
       case "": return <Dashboard />;
       case "projects": return id ? <ProjectDetail id={id} /> : <ProjectList />;
+      case "survey": return id ? <SurveyLink id={id} /> : <ProjectList />;
       case "tenders": return <Tenders />;
       case "meetings": return <MeetingsPage />;
       case "public-tenders": return <PublicTenders />;

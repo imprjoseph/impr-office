@@ -289,3 +289,15 @@ tr.pending td { opacity: .55; }
 .svy-concl { display: grid; gap: 10px; }
 .svy-concl label { display: grid; gap: 4px; }
 @media (max-width: 720px) { .svy-table tr { display: grid; grid-template-columns: 1fr; } .svy-table td:first-child { width: auto; } .svy-table td { border-bottom: 0; padding: 4px 8px; } .svy-table tr { border-bottom: 1px solid var(--line); padding: 6px 0; } }
+
+/* 場勘線上勾選 */
+.svl { max-width: 760px; margin: 0 auto; }
+.svl-list { list-style: none; margin: 0; padding: 0; }
+.svl-item { display: grid; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--line, #e5e5e5); }
+.svl-item.done .svl-title b { color: var(--muted, #777); }
+.svl-item.flag { background: #fff6f0; }
+.svl-states { display: flex; gap: 6px; flex-wrap: wrap; }
+.svl-states .btn { min-height: 40px; flex: 1 1 0; }
+.svl-states .btn.on { background: var(--brand-2); color: #fff; border-color: transparent; }
+.svl-item input { width: 100%; min-height: 40px; }
+.svl-filter { display: flex; gap: 6px; align-items: center; }

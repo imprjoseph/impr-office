@@ -94,6 +94,32 @@ const SurveyService = {
     });
   },
 
+  /**
+   * 線上勾選一項：只改這一項（在 lock 內合併），多人同時在現場勾也不會互相蓋掉、不會撞到「資料已被修改」。
+   * 記下誰、什麼時候勾的。回傳合併後的全部勾選結果，畫面順便拿到別人剛勾的。
+   */
+  setCheck(id, key, value, ctx) {
+    if (!/^[a-z0-9-]{1,24}$/.test(String(key || ''))) throw new AppError(ERROR_CODES.VALIDATION, '檢核項目代碼錯誤');
+    const patch = {};
+    if ('state' in value) {
+      if (['', 'ok', 'pending', 'na'].indexOf(value.state) === -1) throw new AppError(ERROR_CODES.VALIDATION, '檢核結果不正確');
+      patch.state = value.state;
+    }
+    if ('note' in value) patch.note = String(value.note == null ? '' : value.note).slice(0, 500);
+    if (!Object.keys(patch).length) throw new AppError(ERROR_CODES.VALIDATION, '沒有要更新的內容');
+    return withScriptLock_(() => {
+      const repo = repo_('site_surveys');
+      const snapshot = repo.readForWrite(id);
+      if (!snapshot || snapshot.record.is_deleted) throw new AppError(ERROR_CODES.NOT_FOUND, '找不到場勘');
+      let checks = {};
+      try { checks = JSON.parse(snapshot.record.checks || '{}') || {}; } catch (e) { checks = {}; }
+      if (!checks[key] && Object.keys(checks).length >= 300) throw new AppError(ERROR_CODES.VALIDATION, '檢核項目太多');
+      checks[key] = Object.assign({}, checks[key], patch, { by: ctx.account, at: nowIso_() });
+      const saved = repo.writeSnapshot(snapshot, { checks: JSON.stringify(checks) }, ctx.account);
+      return { checks, updated_at: saved.updated_at };
+    });
+  },
+
   /** 列印時呼叫：記下最近一次是誰、什麼時候印的；場勘工作改成進行中。 */
   markPrinted(id, ctx) {
     return withScriptLock_(() => {
@@ -208,6 +234,14 @@ function surveyRoutes_() {
     } },
     'survey.delete': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
       SurveyService.remove(requireString_(p, 'id'), requireString_(p, 'expectedUpdatedAt'), ctx) },
+    'survey.get': { roles: INTERNAL_ROLES_, handler: p => {
+      const s = repo_('site_surveys').findById(requireString_(p, 'id'));
+      if (!s) throw new AppError(ERROR_CODES.NOT_FOUND, '找不到場勘');
+      const pr = repo_('projects').findById(s.project_id) || {};
+      return { survey: s, project: { id: pr.id, name: pr.name, code: pr.code, venue: pr.venue, start_date: pr.start_date, project_type: pr.project_type, pm_account: pr.pm_account } };
+    } },
+    'survey.setCheck': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
+      SurveyService.setCheck(requireString_(p, 'id'), requireString_(p, 'key'), pickAllowed_(p.value || {}, ['state', 'note'], '檢核'), ctx) },
     'survey.markPrinted': { roles: INTERNAL_ROLES_, handler: (p, ctx) => SurveyService.markPrinted(requireString_(p, 'id'), ctx) },
     'survey.unprinted': { roles: INTERNAL_ROLES_, handler: () => SurveyService.unprinted() },
     'survey.readRequirements': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
