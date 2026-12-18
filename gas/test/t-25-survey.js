@@ -6,8 +6,10 @@ module.exports = (test, { assert }) => {
     const { project } = call('hazel', 'project.create', { record: { name: '醫學年會', start_date: day(40) } });
     assert.throws(() => call('hazel', 'survey.create', { project_id: project.id, record: { location: '台大醫院國際會議中心' } }), /場勘日期/);
     assert.throws(() => call('hazel', 'survey.create', { project_id: project.id, record: { survey_date: day(5) } }), /場勘地點/);
+    assert.throws(() => call('hazel', 'survey.create', { project_id: project.id, record: { survey_date: day(5), location: '大安森林公園' } }), /室內、室外/);
+    assert.throws(() => call('hazel', 'survey.create', { project_id: project.id, record: { survey_date: day(5), location: '大安森林公園', venue_setting: '半戶外' } }), /室內、室外/);
     assert.throws(() => call('hazel', 'survey.create', { project_id: project.id, record: { survey_date: day(5), location: 'x', printed_at: 'now' } }), /不接受欄位/);
-    const s = call('hazel', 'survey.create', { project_id: project.id, record: { survey_date: day(5), location: '台大醫院國際會議中心' } });
+    const s = call('hazel', 'survey.create', { project_id: project.id, record: { survey_date: day(5), location: '台大醫院國際會議中心', venue_setting: '室內' } });
     assert.strictEqual(s.status, '已排定');
     let task = call('hazel', 'project.get', { id: project.id }).tasks.find(t => t.id === s.task_id);
     assert.match(task.title, /^場勘：台大醫院國際會議中心/);
@@ -26,7 +28,7 @@ module.exports = (test, { assert }) => {
     assert.strictEqual(task.status, '已完成');
     assert.strictEqual(done.conclusion, '空間可行');
 
-    const s2 = call('hazel', 'survey.create', { project_id: project.id, record: { survey_date: day(9), location: '備案場地' } });
+    const s2 = call('hazel', 'survey.create', { project_id: project.id, record: { survey_date: day(9), location: '備案場地', venue_setting: '室內＋室外' } });
     call('hazel', 'survey.delete', { id: s2.id, expectedUpdatedAt: s2.updated_at });
     const data = call('hazel', 'project.get', { id: project.id });
     assert.strictEqual(data.tasks.find(t => t.id === s2.task_id).status, '取消');
@@ -40,7 +42,7 @@ module.exports = (test, { assert }) => {
     let list = call('amy', 'survey.unprinted');
     assert.deepStrictEqual(list.map(x => x.name + ':' + x.reason), ['乙案:還沒排場勘', '甲案:還沒排場勘']);
     assert.ok(!list.some(x => x.project_id === past.id));
-    const s = call('hazel', 'survey.create', { project_id: a.id, record: { survey_date: day(3), location: '集思會議中心' } });
+    const s = call('hazel', 'survey.create', { project_id: a.id, record: { survey_date: day(3), location: '集思會議中心', venue_setting: '室內' } });
     list = call('amy', 'survey.unprinted');
     assert.deepStrictEqual(list.map(x => x.name + ':' + x.reason + ':' + x.survey_date), ['甲案:場勘表還沒印:' + day(3), '乙案:還沒排場勘:null']);
     const printed = call('amy', 'survey.markPrinted', { id: s.id });

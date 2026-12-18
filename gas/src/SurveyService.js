@@ -8,7 +8,9 @@
  */
 
 const SURVEY_STATUSES = ['已排定', '已完成', '取消'];
-const SURVEY_FIELDS_ = ['survey_date', 'location', 'venue_address', 'venue_contact', 'surveyor_accounts', 'event_type', 'est_attendance',
+// 室內／室外決定檢核項目：室外加場地許可、搭建、臨時用電、天候備案等，室內才有的（貨梯、樑下淨高、空調）不列。
+const SURVEY_SETTINGS = ['室內', '室外', '室內＋室外'];
+const SURVEY_FIELDS_ = ['survey_date', 'location', 'venue_setting', 'venue_address', 'venue_contact', 'surveyor_accounts', 'event_type', 'est_attendance',
   'requirement_file', 'requirements', 'checks', 'conclusion', 'risks', 'next_steps', 'status'];
 const SURVEY_SECTIONS_ = ['租借條件與窗口', '交通、停車與動線', '進撤場與卸貨', '空間與座位配置', '視聽、電力與網路',
   '安全、消防與應變', '餐飲、後勤與接待標示', '紀錄與下一步'];
@@ -37,6 +39,7 @@ function patchRow_(tableName, id, patch, actor) {
 function normalizeSurvey_(data) {
   const out = Object.assign({}, data);
   if ('status' in out && SURVEY_STATUSES.indexOf(out.status) === -1) throw new AppError(ERROR_CODES.VALIDATION, '場勘狀態不正確');
+  if ('venue_setting' in out && SURVEY_SETTINGS.indexOf(out.venue_setting) === -1) throw new AppError(ERROR_CODES.VALIDATION, '請選室內、室外或室內＋室外');
   if ('location' in out && !String(out.location || '').trim()) throw new AppError(ERROR_CODES.VALIDATION, '請填場勘地點');
   if ('requirements' in out) out.requirements = surveyJson_(out.requirements, '特別需求', 30000);
   if ('checks' in out) out.checks = surveyJson_(out.checks, '檢核結果', 60000);
@@ -53,6 +56,7 @@ const SurveyService = {
     const record = normalizeSurvey_(Object.assign({ status: '已排定' }, data));
     if (!record.survey_date) throw new AppError(ERROR_CODES.VALIDATION, '請填場勘日期');
     if (!record.location) throw new AppError(ERROR_CODES.VALIDATION, '請填場勘地點');
+    if (!record.venue_setting) throw new AppError(ERROR_CODES.VALIDATION, '請選室內、室外或室內＋室外');
     return withScriptLock_(() => {
       const project = repo_('projects').findById(projectId);
       if (!project) throw new AppError(ERROR_CODES.NOT_FOUND, '找不到專案');

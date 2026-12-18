@@ -3,7 +3,7 @@ import { call } from "../api";
 import { Empty, Field, Modal, RecordForm, useAction, useLookups } from "../ui";
 import { unzip } from "../xlsx";
 import {
-  SURVEY_EVENT_TYPES, SURVEY_EXTRAS, SURVEY_MEASURES, SURVEY_PHOTOS, SURVEY_SECTIONS, SurveyCheck, SurveyItem, SurveyRequirement,
+  SURVEY_EVENT_TYPES, SURVEY_EXTRAS, SURVEY_SETTINGS, forSetting, SURVEY_MEASURES, SURVEY_PHOTOS, SURVEY_SECTIONS, SurveyCheck, SurveyItem, SurveyRequirement,
   parseJson, printSurvey, readRequirementFile, surveyProgress,
 } from "../survey";
 
@@ -12,6 +12,7 @@ const SECTION_NAMES = SURVEY_SECTIONS.map(s => s.title);
 export const SURVEY_FIELDS: Field[] = [
   { name: "survey_date", label: "場勘日期", type: "date", required: true },
   { name: "location", label: "場勘地點（場地／廳名）", required: true },
+  { name: "venue_setting", label: "室內還是室外？（會依此調整檢核項目）", type: "select", options: SURVEY_SETTINGS, required: true },
   { name: "venue_address", label: "場地地址", full: true },
   { name: "venue_contact", label: "場地窗口／電話" },
   { name: "surveyor_accounts", label: "場勘人員（可多位，用、分開）" },
@@ -53,7 +54,8 @@ export function Surveys({ project, surveys, reload, startNew }: { project: any; 
       ))}
       {creating && (
         <Modal title="排定場勘" onClose={() => setCreating(false)}>
-          <RecordForm fields={SURVEY_FIELDS} seed={{ location: project.venue || "", event_type: SURVEY_EVENT_TYPES.includes(project.project_type) ? project.project_type : null }}
+          <RecordForm fields={SURVEY_FIELDS} seed={{ location: project.venue || "", event_type: SURVEY_EVENT_TYPES.includes(project.project_type) ? project.project_type : null,
+            venue_setting: project.project_type === "園遊會" ? "室外" : null }}
             onSubmit={create} onCancel={() => setCreating(false)} busy={busy} submitLabel="排定場勘" />
         </Modal>
       )}
@@ -71,7 +73,8 @@ function SurveyCard({ project, survey, open, onToggle, reload, nameOf }: { proje
   const [suggest, setSuggest] = useState<null | { file_name: string; event: any; requirements: (SurveyRequirement & { pick: boolean })[] }>(null);
   const [reading, setReading] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
-  const progress = surveyProgress(checks);
+  const setting = survey.venue_setting || null;
+  const progress = surveyProgress(checks, setting);
 
   const save = async (patch: any, ok = "已儲存") => {
     const r = await run(() => call<any>("survey.update", { id: survey.id, expectedUpdatedAt: survey.updated_at, patch }), ok);
@@ -126,7 +129,7 @@ function SurveyCard({ project, survey, open, onToggle, reload, nameOf }: { proje
 
   const rowFor = (i: SurveyItem, extra?: string) => (
     <tr key={i.id}>
-      <td><b>{i.title}</b>{i.optional && <small className="tag">選填</small>}{extra && <small className="tag">{extra}</small>}{i.hint && <small className="muted block">{i.hint}</small>}</td>
+      <td><b>{i.title}</b>{i.optional && <small className="tag">選填</small>}{i.place === "out" && <small className="tag">室外</small>}{extra && <small className="tag">{extra}</small>}{i.hint && <small className="muted block">{i.hint}</small>}</td>
       <td><CheckState value={checks[i.id]?.state || ""} onChange={state => setCheck(i.id, { state })} /></td>
       <td><input value={checks[i.id]?.note || ""} onChange={e => setCheck(i.id, { note: e.target.value })} placeholder="備註／量到的數字" aria-label={i.title + " 備註"} /></td>
     </tr>
@@ -137,7 +140,7 @@ function SurveyCard({ project, survey, open, onToggle, reload, nameOf }: { proje
       <div className="svy-head">
         <button className="linklike" onClick={onToggle} aria-expanded={open}>
           <b>{survey.survey_date.replace(/-/g, "/")}・{survey.location}</b>
-          <small className="muted block">{survey.status}・必查 {progress.done}/{progress.total}・特別需求 {reqs.length} 項・{survey.printed_at ? "已列印 " + new Date(survey.printed_at).toLocaleString("zh-TW", { dateStyle: "short", timeStyle: "short" }) + "（" + nameOf(survey.printed_by) + "）" : <span className="red">場勘表還沒印</span>}</small>
+          <small className="muted block">{survey.status}・{setting || "室內／室外未選"}・必查 {progress.done}/{progress.total}・特別需求 {reqs.length} 項・{survey.printed_at ? "已列印 " + new Date(survey.printed_at).toLocaleString("zh-TW", { dateStyle: "short", timeStyle: "short" }) + "（" + nameOf(survey.printed_by) + "）" : <span className="red">場勘表還沒印</span>}</small>
         </button>
         <div className="svy-btns">
           <button className="btn primary" onClick={print} disabled={busy}>🖨 印場勘表</button>
@@ -146,6 +149,7 @@ function SurveyCard({ project, survey, open, onToggle, reload, nameOf }: { proje
       </div>
       {open && (
         <>
+          {!setting && <div className="banner warn"><span>還沒選室內或室外，下面列出全部項目。選好後會只列適用的項目。</span><button className="btn" onClick={() => setEditing(true)}>選室內／室外</button></div>}
           <h3>需求書特別需求</h3>
           <div className="toolbar">
             <button className="btn" onClick={() => fileRef.current?.click()} disabled={reading || busy}>{reading ? "AI 讀取中…（約半分鐘）" : "上傳需求書，AI 挑出特別需求"}</button>
@@ -164,16 +168,16 @@ function SurveyCard({ project, survey, open, onToggle, reload, nameOf }: { proje
             ))}</tbody></table>
           ) : <p className="muted">還沒有特別需求。上傳需求書（PDF、Word），AI 會列出場勘要特別確認的事，你勾選後加入；印場勘表時放在最前面。</p>}
 
-          <h3>必拍照片（10 張）</h3>
-          <table className="svy-table"><tbody>{SURVEY_PHOTOS.map(i => rowFor(i))}</tbody></table>
-          <h3>必量尺寸（10 項・cm）</h3>
-          <table className="svy-table"><tbody>{SURVEY_MEASURES.map(i => rowFor(i))}</tbody></table>
+          <h3>必拍照片（{forSetting(SURVEY_PHOTOS, setting).length} 張）</h3>
+          <table className="svy-table"><tbody>{forSetting(SURVEY_PHOTOS, setting).map(i => rowFor(i))}</tbody></table>
+          <h3>必量尺寸（{forSetting(SURVEY_MEASURES, setting).length} 項・cm）</h3>
+          <table className="svy-table"><tbody>{forSetting(SURVEY_MEASURES, setting).map(i => rowFor(i))}</tbody></table>
           <h3>依活動類型加拍／加量（有才勾）</h3>
           <table className="svy-table"><tbody>{SURVEY_EXTRAS.map(i => rowFor(i, i.when))}</tbody></table>
           {SURVEY_SECTIONS.map((s, n) => (
             <div key={s.id}>
               <h3>{n + 1}. {s.title}</h3>
-              <table className="svy-table"><tbody>{s.items.map(i => rowFor(i))}</tbody></table>
+              <table className="svy-table"><tbody>{forSetting(s.items, setting).map(i => rowFor(i))}</tbody></table>
             </div>
           ))}
           <h3>場勘結論</h3>

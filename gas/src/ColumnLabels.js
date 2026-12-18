@@ -42,7 +42,7 @@ const COLUMN_LABELS_ = {
   site_surveys: { project_id: '專案', survey_date: '場勘日期', location: '場勘地點', venue_address: '場地地址', venue_contact: '場地窗口／電話',
     surveyor_accounts: '場勘人員', event_type: '活動類型', est_attendance: '預估人數', requirement_file: '需求書檔名', requirements: '需求書特別需求',
     checks: '檢核結果', conclusion: '結論', risks: '主要風險', next_steps: '下一步', status: '狀態', printed_at: '列印時間', printed_by: '列印人',
-    task_id: '對應工作' },
+    task_id: '對應工作', venue_setting: '室內／室外' },
   price_refs: { item: '品項', type: '類型', vendor_name: '廠商', supplier_id: '對應供應商', unit_price: '成本單價', unit: '單位', note: '備註',
     quoted_at: '報價日期', quote_price: '對客戶報價' },
   project_changes: { project_id: '專案', kind: '增減', description: '說明', quote_delta: '報價增減', cost_delta: '成本增減', change_date: '日期', note: '備註' },

@@ -132,6 +132,33 @@ module.exports = (test, { assert }) => {
     assert.ok(call('hazel', 'project.types', {}).includes('典禮'));
     assert.ok(!call('hazel', 'project.types', {}).includes('頒獎典禮'));
   });
+  test('[專案] 園遊會：類型可選；代入現場活動基本事項＋園遊會專屬工作（攤商、許可、臨時用電、雨備）；不帶講師報名類', ({ call }) => {
+    call('boss', 'template.seedTypes', {});
+    assert.ok(call('hazel', 'project.types', {}).includes('園遊會'));
+    const { project, tasks } = call('hazel', 'project.create', { record: { name: '社區園遊會', project_type: '園遊會', start_date: '2027-04-18' }, applyTemplate: true });
+    assert.strictEqual(project.project_type, '園遊會');
+    const titles = tasks.map(t => t.title);
+    ['完成第一次場勘', '確認司儀、口譯及外聘人員', '完成公共意外責任險', '完成撤場、清點與場復',
+      '申請場地使用許可、路權與交通管制', '攤商招募與攤位類型規劃（餐飲、市集、互動、公部門）', '臨時用電與發電機規劃',
+      '雨天備案與天候決策時點', '攤商撤場、場地清潔與復原驗收'].forEach(k => assert.ok(titles.includes(k), k));
+    ['報名系統上線', '確認講題、簡介及照片', '建立講師及貴賓聯繫表'].forEach(k => assert.ok(!titles.includes(k), k));
+    assert.strictEqual(tasks.find(t => t.title === '申請場地使用許可、路權與交通管制').due_date, '2027-02-17');
+    assert.strictEqual(new Set(titles).size, titles.length);
+  });
+  test('[專案] 範本適用類型更新：系統建立沒人改過的跟著加園遊會；主管改過的不動', ({ app, call }) => {
+    const seed = () => app.withScriptLock_(() => app.seedTypeTemplates_('system'));
+    seed();
+    const repo = app.repo_('task_templates');
+    const find = title => repo.findAll().find(t => t.title === title);
+    // 模擬上一版：適用類型還沒有園遊會
+    const old = find('完成第一次場勘');
+    app.withScriptLock_(() => repo.writeSnapshot(repo.readForWrite(old.id), { project_types: '論壇、研討會' }, 'system'));
+    const edited = find('完成公共意外責任險');
+    call('boss', 'template.update', { id: edited.id, expectedUpdatedAt: edited.updated_at, patch: { project_types: '展覽' } });
+    seed();
+    assert.match(find('完成第一次場勘').project_types, /園遊會/);
+    assert.strictEqual(find('完成公共意外責任險').project_types, '展覽');
+  });
 
   test('[範本] 升級：上一版系統加入且沒人改過的基本事項移除、改用追蹤表項目；有人改過的保留', ({ app, properties }) => {
     const repo = app.repo_('task_templates');

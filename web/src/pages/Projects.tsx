@@ -5,7 +5,7 @@ import { MeetingList } from "./Meetings";
 import { Badge, Field, Loading, Modal, Page, RecordForm, SavingBadge, Table, Tabs, money, pct, shortDate, todayIso, useAction, useListSave, useLoad, useLookups, useSaveQueue } from "../ui";
 
 // 活動類型：和後端 PROJECT_TYPES 一致（「頒獎典禮」已改為「典禮」）
-export const PROJECT_TYPES = ["論壇", "研討會", "記者會", "展覽", "典禮", "訪查", "媒體宣傳", "教育訓練", "尾牙", "其他"];
+export const PROJECT_TYPES = ["論壇", "研討會", "記者會", "展覽", "典禮", "園遊會", "訪查", "媒體宣傳", "教育訓練", "尾牙", "其他"];
 
 /** 客戶窗口的建議清單跟著選的客戶走（客戶的主要窗口＋聯絡人）。 */
 function useClientContacts(initialClientId?: string | null) {
