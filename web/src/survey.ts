@@ -1,3 +1,4 @@
+import qrcode from "qrcode-generator";
 /**
  * 場勘檢核表：必查 31 項（8 大類）＋選填 17 項、必拍 10 張、必量 10 項、依活動類型加拍加量。
  * 項目 id 固定不改（勾選結果用 id 存）；要調整文字可以，要刪項目請改成新 id。
@@ -153,6 +154,17 @@ export function parseJson<T>(text: any, fallback: T): T {
 }
 
 /** 必查完成度：已確認或不適用都算處理過。 */
+/** 線上勾選連結（登入後直接開到這次場勘的勾選頁）。 */
+export const surveyLink = (id: string) => location.origin + location.pathname + "#/survey/" + id;
+
+/** 連結轉成 QR code（SVG，在瀏覽器裡產生，不經過外部服務）。 */
+export function qrSvg(text: string, cell = 3) {
+  const q = qrcode(0, "M");
+  q.addData(text);
+  q.make();
+  return q.createSvgTag({ cellSize: cell, margin: 2, scalable: true });
+}
+
 export function surveyProgress(checks: Record<string, SurveyCheck>, setting?: string | null) {
   const required = SURVEY_SECTIONS.flatMap(s => forSetting(s.items, setting).filter(i => !i.optional));
   const done = required.filter(i => ["ok", "na"].includes(checks[i.id]?.state || "")).length;
@@ -181,7 +193,8 @@ export function printSurvey(project: any, survey: any, nameOf: (a?: string) => s
   const html = `<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><title>場勘表 ${esc(project.code)} ${esc(project.name)}</title><style>
     body{font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;color:#222;margin:24px;font-size:12px}
     h1{font-size:20px;margin:0}h2{font-size:14px;margin:16px 0 6px;padding:4px 8px;background:#f0ece6;border-left:4px solid #d4692a}
-    .top{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+    .top{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:12px}.top>div:first-child{flex:1}
+    .qr{display:flex;align-items:center;gap:8px;border:1px solid #bbb;border-radius:6px;padding:4px 8px}.qr svg{width:84px;height:84px;display:block}.qr small{font-size:11px;color:#444;line-height:1.5}
     .meta{display:grid;grid-template-columns:auto 1fr auto 1fr;gap:4px 10px;border:1px solid #bbb;padding:8px}.meta b{color:#555;font-weight:500;white-space:nowrap}
     table{width:100%;border-collapse:collapse;page-break-inside:auto}tr{page-break-inside:avoid}th,td{border:1px solid #bbb;padding:4px 6px;vertical-align:top}th{background:#f6f6f6;text-align:left;font-weight:500}
     td.c{width:18px;text-align:center;font-size:14px}td.nt{width:38%}td.sec{width:90px;color:#555}.h{color:#666;font-size:11px}.v{color:#124}
@@ -190,7 +203,7 @@ export function printSurvey(project: any, survey: any, nameOf: (a?: string) => s
     .blank{border:1px solid #bbb;min-height:44px;padding:6px;white-space:pre-wrap}.sign{display:flex;justify-content:space-between;margin-top:18px}
     @media print{body{margin:10mm}h2{break-after:avoid}}
   </style></head><body>
-  <div class="top"><div><h1>場勘表</h1><div>${esc(project.code)}・${esc(project.name)}</div></div><img src="${logo}" alt="imPR 新動力公關" height="32"></div>
+  <div class="top"><div><h1>場勘表</h1><div>${esc(project.code)}・${esc(project.name)}</div></div><div class="qr">${qrSvg(surveyLink(survey.id))}<small><b>手機掃描<br>線上勾選</b><br>登入後直接勾，<br>多人可同時勾</small></div><img src="${logo}" alt="imPR 新動力公關" height="32"></div>
   <div class="meta">
     <b>場勘日期</b><span>${esc(survey.survey_date)}</span><b>場勘地點</b><span>${esc(survey.location)}</span>
     <b>場地地址</b><span>${esc(survey.venue_address)}</span><b>場地窗口</b><span>${esc(survey.venue_contact)}</span>

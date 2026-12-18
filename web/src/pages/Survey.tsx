@@ -4,13 +4,11 @@ import { Empty, Field, Modal, RecordForm, useAction, useLookups, useToast } from
 import { unzip } from "../xlsx";
 import {
   SURVEY_EVENT_TYPES, SURVEY_EXTRAS, SURVEY_SETTINGS, forSetting, SURVEY_MEASURES, SURVEY_PHOTOS, SURVEY_SECTIONS, SurveyCheck, SurveyItem, SurveyRequirement,
-  parseJson, printSurvey, readRequirementFile, surveyProgress,
+  parseJson, printSurvey, readRequirementFile, surveyLink, surveyProgress,
 } from "../survey";
 
 const SECTION_NAMES = SURVEY_SECTIONS.map(s => s.title);
 
-/** 線上勾選連結（登入後直接開到這次場勘的勾選頁）。 */
-export const surveyLink = (id: string) => location.origin + location.pathname + "#/survey/" + id;
 
 /**
  * 勾選一項就存一項（survey.setCheck 在後端合併），多人同時在現場勾不會互相蓋掉。
