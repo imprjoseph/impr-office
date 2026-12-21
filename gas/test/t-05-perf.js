@@ -115,4 +115,23 @@ module.exports = (test, { assert }) => {
     call('boss', 'session.boot', { dashboard: true });
     assert.ok(env.sheetsApiCalls <= 1);
   });
+
+  test('[效能] 直接開專案網址：session.boot 一起帶回那個專案與固定選項；不在名單、沒權限、找不到的不帶也不擋開站', env => {
+    const { call } = env;
+    const ids = seed(call);
+    reset(env);
+    const b = call('hazel', 'session.boot', { page: { action: 'project.get', payload: { id: ids[1] } } });
+    assert.ok(env.sheetsApiCalls <= 1, '開站加專案仍是一次 batchGet');
+    assert.strictEqual(b.page.action, 'project.get');
+    assert.strictEqual(JSON.stringify(b.page.data), JSON.stringify(call('hazel', 'project.get', { id: ids[1] })));
+    assert.strictEqual(JSON.stringify(b.options['project.options']), JSON.stringify(call('hazel', 'project.options', {})));
+    assert.strictEqual(JSON.stringify(b.options['project.types']), JSON.stringify(call('hazel', 'project.types', {})));
+    assert.strictEqual(JSON.stringify(b.options['budget.categories']), JSON.stringify(call('hazel', 'budget.categories', {})));
+    assert.strictEqual(call('hazel', 'session.boot', { page: { action: 'project.get', payload: { id: 'nope' } } }).page, null);
+    assert.strictEqual(call('hazel', 'session.boot', { page: { action: 'credential.list', payload: {} } }).page, null);
+    assert.strictEqual(call('hazel', 'session.boot', { page: 'project.get' }).page, null);
+    const d = call('pt1', 'session.boot', { page: { action: 'project.get', payload: { id: ids[1] } } });
+    assert.strictEqual(d.page, null);
+    assert.strictEqual(d.options, null);
+  });
 };

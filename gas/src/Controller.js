@@ -72,22 +72,38 @@ function sessionRoutes_() {
     'session.me': { roles: ALL_ROLES_, handler: (p, ctx) => ctx },
     // 開網站時一次拿齊：登入者、選單用的人員／專案／客戶／供應商，在首頁時連工作台一起。
     // 以前是 6 個請求（每個都要驗證、開試算表），現在 1 個；每一塊仍照各自路由的權限。
-    'session.boot': { roles: ALL_ROLES_, handler: (p, ctx) => bootFor_(ctx, !!p.dashboard) },
+    'session.boot': { roles: ALL_ROLES_, handler: (p, ctx) => bootFor_(ctx, !!p.dashboard, p.page) },
   };
 }
 
 const BOOT_LOOKUPS_ = { people: 'people.list', projects: 'project.list', clients: 'client.list', suppliers: 'supplier.list' };
 
-function bootFor_(ctx, withDashboard) {
+// 固定的選項清單：不會在使用中改變，開站時一起帶回，前端就不必每頁再打一次 API
+const BOOT_OPTIONS_ = ['project.options', 'project.types', 'budget.categories'];
+// 直接開某個專案（或場勘連結）的網址時，那一頁的資料也一起帶回，省掉「先開站、再載入頁面」的第二趟
+const BOOT_PAGES_ = ['project.get', 'survey.get'];
+
+function bootFor_(ctx, withDashboard, page) {
   const routes = allRoutes_();
   const allowed = action => routes[action] && hasRole_(ctx, routes[action].roles);
-  const out = { me: ctx, lookups: null, dashboard: null };
+  const out = { me: ctx, lookups: null, dashboard: null, options: null, page: null };
   if (!hasRole_(ctx, INTERNAL_ROLES_)) return out;
   const dash = withDashboard && allowed('dashboard.me');
-  prefetch_(['people', 'projects', 'project_tasks', 'budget_lines', 'clients', 'suppliers'].concat(dash ? dashboardTables_(ctx) : []));
+  const want = page && typeof page === 'object' && BOOT_PAGES_.indexOf(page.action) !== -1 && allowed(page.action)
+    ? routes[page.action] : null;
+  const pagePayload = want && page.payload && typeof page.payload === 'object' ? page.payload : {};
+  const pageTables = want && want.prefetch ? (typeof want.prefetch === 'function' ? want.prefetch(ctx) : want.prefetch) : [];
+  prefetch_(['people', 'projects', 'project_tasks', 'budget_lines', 'clients', 'suppliers']
+    .concat(dash ? dashboardTables_(ctx) : [], pageTables));
   out.lookups = {};
   Object.keys(BOOT_LOOKUPS_).forEach(k => { out.lookups[k] = allowed(BOOT_LOOKUPS_[k]) ? routes[BOOT_LOOKUPS_[k]].handler({}, ctx) : []; });
+  out.options = {};
+  BOOT_OPTIONS_.forEach(a => { if (allowed(a)) out.options[a] = routes[a].handler({}, ctx); });
   if (dash) out.dashboard = routes['dashboard.me'].handler({}, ctx);
+  if (want) {
+    // 找不到、沒權限等錯誤不擋開站：前端拿不到就照常自己載入，錯誤訊息由那一頁顯示
+    try { out.page = { action: page.action, payload: pagePayload, data: want.handler(pagePayload, ctx) }; } catch (e) { out.page = null; }
+  }
   return out;
 }
 

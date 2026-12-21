@@ -7,7 +7,7 @@ import { BarChart3, Briefcase, Calculator, Building2, CalendarClock, ClipboardLi
   Receipt, Settings, Sparkles, Truck, Users, UserRoundCog, X, MessagesSquare } from "lucide-react";
 import { call, hasValidToken, LOGIN_EVENT, logout, Me } from "./api";
 import { Login, PasswordModal } from "./pages/Login";
-import { clearLoadMemo, Loading, LookupProvider, primeLoad, ToastProvider, useLookups } from "./ui";
+import { clearLoadMemo, Loading, LookupProvider, primeLoad, restoreSnapshot, waitForBoot, ToastProvider, useLookups } from "./ui";
 import Dashboard from "./pages/Dashboard";
 
 // 首頁以外的頁面用到才下載：第一次開網站要下載的程式小很多，手機上差最多。
@@ -34,7 +34,11 @@ const Ai = lazy(() => import("./pages/Ai"));
 const Admin = lazy(() => import("./pages/Admin"));
 const Reports = lazy(() => import("./pages/Reports"));
 
-interface Boot { me: Me; lookups: Record<string, any[]> | null; dashboard: unknown }
+interface Boot {
+  me: Me; lookups: Record<string, any[]> | null; dashboard: unknown;
+  options?: Record<string, unknown> | null;
+  page?: { action: string; payload: Record<string, unknown>; data: unknown } | null;
+}
 
 interface NavItem { path: string; label: string; icon: any; roles?: string[] }
 const INTERNAL = ["admin", "manager", "accountant", "staff"];
@@ -165,30 +169,48 @@ function Shell() {
 
 export const ROLE_LABEL: Record<string, string> = { admin: "管理者", manager: "主管", accountant: "會計", staff: "同仁", dispatch: "派遣" };
 
+/** 網址直接指到某個專案或場勘時，請 session.boot 一起帶回那一頁的資料。 */
+function bootPage(): { action: string; payload: Record<string, unknown> } | undefined {
+  const [section, id] = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
+  if (section === "projects" && id) return { action: "project.get", payload: { id } };
+  if (section === "survey" && id) return { action: "survey.get", payload: { id } };
+  return undefined;
+}
+
 export default function App() {
   const [needLogin, setNeedLogin] = useState(!hasValidToken());
-  const [me, setMe] = useState<Me | null>(null);
-  const [lookups, setLookups] = useState<Record<string, any[]> | null>(null);
+  // 上次開站的畫面先顯示（存在這台裝置、和登入憑證綁在一起），背景再換成最新的
+  const [cached] = useState(() => (hasValidToken() ? restoreSnapshot<Boot>() : null));
+  const [me, setMe] = useState<Me | null>(cached?.me || null);
+  const [lookups, setLookups] = useState<Record<string, any[]> | null>(cached?.lookups || null);
   const [error, setError] = useState("");
   // 任何 API 回「登入失效」或按登出，都會送出 LOGIN_EVENT，外框就換成登入畫面。
   useEffect(() => {
-    const show = () => { clearLoadMemo(); setMe(null); setError(""); setNeedLogin(true); };
+    const show = () => { clearLoadMemo(); setMe(null); setLookups(null); setError(""); setNeedLogin(true); };
     window.addEventListener(LOGIN_EVENT, show);
     return () => window.removeEventListener(LOGIN_EVENT, show);
   }, []);
   useEffect(() => {
     if (needLogin) return;
-    // 一個請求拿齊登入者、選單資料；在首頁就連工作台一起（以前要 6 個請求）
+    // 一個請求拿齊登入者、選單資料、固定選項；在首頁連工作台、直接開專案時連那個專案一起
     const home = !location.hash.replace(/^#\/?/, "");
-    call<Boot>("session.boot", { dashboard: home }).then(b => {
+    const page = bootPage();
+    const boot = call<Boot>("session.boot", { dashboard: home, page });
+    // 先顯示上次畫面的那幾頁，等這個請求回來直接換成最新的，不各自再打一次
+    waitForBoot(boot, [home ? "dashboard.me|{}" : "", "project.list|{}", page ? page.action + "|" + JSON.stringify(page.payload) : ""]);
+    boot.then(b => {
       if (b.dashboard) primeLoad("dashboard.me", undefined, b.dashboard);
+      if (b.lookups?.projects) primeLoad("project.list", undefined, b.lookups.projects);
+      Object.entries(b.options || {}).forEach(([a, d]) => primeLoad(a, undefined, d));
+      if (b.page) primeLoad(b.page.action, b.page.payload, b.page.data);
+      primeLoad("session.boot", undefined, { me: b.me, lookups: b.lookups, dashboard: null });
       setLookups(b.lookups);
       setMe(b.me);
       // 畫面出來後，趁空檔先下載最常用的專案頁
       const idle = (window as any).requestIdleCallback || ((f: () => void) => setTimeout(f, 1500));
       if (b.me.role !== "dispatch") idle(() => { projects(); });
     }).catch(e => { if (e.code !== "TOKEN") setError(e.message); });
-  }, [needLogin]);
+  }, [needLogin]); // eslint-disable-line react-hooks/exhaustive-deps
   if (needLogin) return <Login onDone={() => setNeedLogin(false)} />;
   if (error) return (
     <div className="boot"><FileText size={28} /><p>{error}</p>

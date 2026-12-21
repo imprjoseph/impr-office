@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { SurveyBanner, Surveys } from "./Survey";
 import { call } from "../api";
 import { MeetingList } from "./Meetings";
-import { Badge, Field, Loading, Modal, Page, RecordForm, SavingBadge, Table, Tabs, money, pct, shortDate, todayIso, useAction, useListSave, useLoad, useLookups, useSaveQueue } from "../ui";
+import { Badge, Field, Loading, Modal, Page, RecordForm, SavingBadge, Table, Tabs, money, pct, shortDate, todayIso, useAction, useListSave, useLoad, preload, useLookups, useSaveQueue } from "../ui";
 
 // 活動類型：和後端 PROJECT_TYPES 一致（「頒獎典禮」已改為「典禮」）
 export const PROJECT_TYPES = ["論壇", "研討會", "記者會", "展覽", "典禮", "園遊會", "訪查", "媒體宣傳", "教育訓練", "尾牙", "其他"];
@@ -105,7 +105,7 @@ export function ProjectList() {
       </div>
       <Loading error={error} loading={loading && !data} />
       {data && view === "calendar" && <ProjectCalendar list={list} rows={rows} onAdd={date => setCreating({ start_date: date })} />}
-      {data && view === "list" && <Table rows={rows} onRow={p => { location.hash = "#/projects/" + p.id; }} columns={[
+      {data && view === "list" && <Table rows={rows} onRow={p => { location.hash = "#/projects/" + p.id; }} onRowIntent={p => preload("project.get", { id: p.id })} columns={[
         { key: "light", label: "燈號", render: p => p.light ? <Badge text={p.light} /> : "—" },
         { key: "name", label: "專案", render: p => <><b>{p.name}</b><small className="muted block">{p.code}・{p.project_type || "其他"}・{p.client_name || "—"}</small></> },
         { key: "start_date", label: "活動日", render: p => shortDate(p.start_date) },

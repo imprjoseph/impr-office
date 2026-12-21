@@ -3,7 +3,7 @@
  * 各頁只描述欄位，增刪改查的畫面行為都在這裡，整個系統的操作方式才會一致。
  */
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { call, ApiError, Me } from "./api";
+import { call, ApiError, getToken, Me } from "./api";
 import { readXlsx, SheetRows } from "./xlsx";
 
 // ---------- 格式 ----------
@@ -18,12 +18,108 @@ export const todayIso = () => new Date(Date.now() + 8 * 3600e3).toISOString().sl
 const loadMemo = new Map<string, unknown>();
 // 剛從 session.boot 拿到的資料：畫面第一次載入時直接用，不再打一次 API
 const freshUntil = new Map<string, number>();
+// 已經送出、還沒回來的請求：滑過專案就先開始載入，點進去時接著等同一個請求，不重送
+const inflight = new Map<string, Promise<unknown>>();
+// 固定選項（階段、類型、預算科目）：使用中不會變，拿過一次就不再重抓
+const STATIC_ACTIONS = new Set(["project.options", "project.types", "budget.categories"]);
+
+/**
+ * 下次開站先顯示上次的畫面：首頁、專案列表、最近開過的專案、固定選項存在這台裝置（localStorage），
+ * 開站時立刻顯示，同時向後端重抓，回來後換成最新的。
+ * - 和登入憑證綁在一起：換帳號、重新登入、登出、憑證過期都會整包作廢。
+ * - 最多保留 24 小時；帳密類資料（credential.*）不在名單內，永遠不存。
+ */
+const STORE_KEY = "impr_office_snapshot_v1";
+const STORE_MAX_AGE = 24 * 3600e3;
+const STORE_MAX_CHARS = 1500000;
+const STORE_MAX_PROJECTS = 8;
+const persistable = (memoKey: string) => /^(session\.boot|dashboard\.me|project\.list|project\.get|survey\.get)\|/.test(memoKey) || STATIC_ACTIONS.has(memoKey.split("|")[0]);
+const tokenTag = () => { const t = getToken(); return t ? t.slice(-24) : ""; };
+let storeTimer: number | undefined;
+let storeOrder: string[] = [];
+
+function readStore(): Record<string, unknown> {
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    if (!raw) return {};
+    const s = JSON.parse(raw);
+    if (!s || s.tag !== tokenTag() || !s.tag || Date.now() - s.at > STORE_MAX_AGE) { localStorage.removeItem(STORE_KEY); return {}; }
+    storeOrder = Array.isArray(s.order) ? s.order : [];
+    return s.entries || {};
+  } catch { return {}; }
+}
+
+function saveStoreSoon() {
+  window.clearTimeout(storeTimer);
+  storeTimer = window.setTimeout(() => {
+    const tag = tokenTag();
+    if (!tag) return;
+    // 專案只留最近開的幾個
+    const projects = storeOrder.filter(k => k.startsWith("project.get|") || k.startsWith("survey.get|"));
+    const drop = new Set(projects.slice(0, Math.max(0, projects.length - STORE_MAX_PROJECTS)));
+    storeOrder = storeOrder.filter(k => !drop.has(k) && loadMemo.has(k));
+    const entries: Record<string, unknown> = {};
+    storeOrder.forEach(k => { entries[k] = loadMemo.get(k); });
+    try {
+      const json = JSON.stringify({ tag, at: Date.now(), order: storeOrder, entries });
+      if (json.length > STORE_MAX_CHARS) { localStorage.removeItem(STORE_KEY); return; }
+      localStorage.setItem(STORE_KEY, json);
+    } catch { /* 空間不足或無痕模式：只是下次不能先顯示 */ }
+  }, 800);
+}
+
+function remember(memoKey: string, data: unknown) {
+  loadMemo.set(memoKey, data);
+  if (!persistable(memoKey)) return;
+  storeOrder = storeOrder.filter(k => k !== memoKey).concat(memoKey);
+  saveStoreSoon();
+}
+
+/** 開站時把上次存的畫面資料放回記憶體。回傳上次的 session.boot（沒有就是 null）。 */
+export function restoreSnapshot<T>(): T | null {
+  const entries = readStore();
+  Object.keys(entries).forEach(k => loadMemo.set(k, entries[k]));
+  return (entries["session.boot|{}"] as T) || null;
+}
+
+export function forgetSnapshot() {
+  window.clearTimeout(storeTimer);
+  storeOrder = [];
+  try { localStorage.removeItem(STORE_KEY); } catch { /* 無痕模式 */ }
+}
 
 /** 把已經拿到的資料先放進暫存，對應頁面第一次載入時就不必再呼叫。 */
 export function primeLoad(action: string, payload: Record<string, unknown> | undefined, data: unknown) {
   const memoKey = action + "|" + JSON.stringify(payload || {});
-  loadMemo.set(memoKey, data);
+  remember(memoKey, data);
   freshUntil.set(memoKey, Date.now() + 10000);
+}
+
+// 開站請求（session.boot）還在路上時，它會帶回的那幾頁先顯示上次的資料，等它回來再換，不重複呼叫
+let bootWait: { promise: Promise<unknown>; keys: Set<string> } | null = null;
+export function waitForBoot(promise: Promise<unknown>, keys: string[]) {
+  const mine = { promise: promise.catch(() => undefined), keys: new Set(keys.filter(Boolean)) };
+  bootWait = mine;
+  mine.promise.then(() => { if (bootWait === mine) bootWait = null; });
+}
+
+/** 預先載入（例如滑鼠移到專案上）：點進去時直接用這個請求的結果。 */
+export function preload(action: string, payload?: Record<string, unknown>) {
+  const memoKey = action + "|" + JSON.stringify(payload || {});
+  if (inflight.has(memoKey) || (freshUntil.get(memoKey) || 0) > Date.now()) return;
+  fetchOnce(action, payload, memoKey).then(d => { freshUntil.set(memoKey, Date.now() + 10000); return d; }).catch(() => undefined);
+}
+
+function fetchOnce<T>(action: string, payload: Record<string, unknown> | undefined, memoKey: string, reuse = true): Promise<T> {
+  const running = inflight.get(memoKey);
+  if (running && reuse) return running as Promise<T>;
+  const p: Promise<T> = call<T>(action, payload).then(d => {
+    // 較晚送出的請求已經接手時，這個舊結果不覆蓋暫存
+    if (!NO_MEMO.test(action) && inflight.get(memoKey) === p) remember(memoKey, d);
+    return d;
+  }).finally(() => { if (inflight.get(memoKey) === p) inflight.delete(memoKey); });
+  inflight.set(memoKey, p);
+  return p;
 }
 const NO_MEMO = /^credential\./;
 
@@ -33,14 +129,14 @@ export function useLoad<T>(action: string | null, payload?: Record<string, unkno
   const [data, setData] = useState<T | null>(() => (action && loadMemo.has(memoKey) ? loadMemo.get(memoKey) as T : null));
   const [error, setError] = useState<string>("");
   const [loading, setLoading] = useState(false);
-  const reload = useCallback(async () => {
+  // reuse：第一次載入可以接著等「預先載入」已送出的請求；存檔後的重新載入一定重抓
+  const load = useCallback(async (reuse: boolean) => {
     if (!action) return;
     if (loadMemo.has(memoKey)) setData(loadMemo.get(memoKey) as T);
     setLoading(true);
     setError("");
     try {
-      const d = await call<T>(action, payload);
-      if (!NO_MEMO.test(action)) loadMemo.set(memoKey, d);
+      const d = await fetchOnce<T>(action, payload, memoKey, reuse);
       setData(d);
     } catch (e) {
       setError((e as Error).message);
@@ -49,17 +145,29 @@ export function useLoad<T>(action: string | null, payload?: Record<string, unkno
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [action, key, ...deps]);
+  const reload = useCallback(() => load(false), [load]);
   // 第一次載入：剛從 session.boot 拿到的就直接用（存檔後呼叫 reload 一定重抓）
   useEffect(() => {
-    if (action && (freshUntil.get(memoKey) || 0) > Date.now() && loadMemo.has(memoKey)) { setData(loadMemo.get(memoKey) as T); return; }
-    reload();
-  }, [reload]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (action && loadMemo.has(memoKey) && ((freshUntil.get(memoKey) || 0) > Date.now() || STATIC_ACTIONS.has(action))) { setData(loadMemo.get(memoKey) as T); return; }
+    const wait = bootWait;
+    if (action && wait && wait.keys.has(memoKey)) {
+      let alive = true;
+      setLoading(true);
+      wait.promise.then(() => {
+        if (!alive) return;
+        if ((freshUntil.get(memoKey) || 0) > Date.now() && loadMemo.has(memoKey)) { setData(loadMemo.get(memoKey) as T); setLoading(false); }
+        else load(true);
+      });
+      return () => { alive = false; };
+    }
+    load(true);
+  }, [load]); // eslint-disable-line react-hooks/exhaustive-deps
   /** 只改畫面上的資料（連同暫存），不連後端：存檔時先顯示、不必等重新載入。 */
   const mutate = useCallback((fn: (d: T) => T) => {
     setData(d => {
       if (d === null) return d;
       const next = fn(d);
-      if (action && !NO_MEMO.test(action)) loadMemo.set(memoKey, next);
+      if (action && !NO_MEMO.test(action)) remember(memoKey, next);
       return next;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -153,7 +261,7 @@ export function SavingBadge({ pending }: { pending: number }) {
 }
 
 /** 登出或換帳號時清掉暫存，下一個人不會看到上一個人的資料。 */
-export function clearLoadMemo() { loadMemo.clear(); freshUntil.clear(); }
+export function clearLoadMemo() { loadMemo.clear(); freshUntil.clear(); inflight.clear(); forgetSnapshot(); }
 
 // ---------- 登入者與選單資料 ----------
 interface Lookups {
@@ -188,6 +296,11 @@ export function LookupProvider({ me, initial, children }: { me: Me; initial?: Re
   }, [internal, me.role]);
   // session.boot 已經帶來就不再各打一次
   useEffect(() => { if (!initial) refresh(); }, [refresh]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 先顯示的是上次的選單資料：開站請求回來後換成最新的
+  const firstInitial = useRef(initial);
+  useEffect(() => {
+    if (initial && initial !== firstInitial.current) setState(st => ({ ...st, ...initial }));
+  }, [initial]);
   const value = useMemo<Lookups>(() => ({
     me, ...state, refresh,
     nameOf: a => (a ? (state.people.find(p => p.account === a)?.name || a) : "—"),
@@ -280,7 +393,15 @@ export function Loading({ error, loading }: { error?: string; loading?: boolean 
 // ---------- 資料表 ----------
 export interface Column<T> { key: string; label: string; render?: (row: T) => ReactNode; num?: boolean; hideSm?: boolean }
 // 列資料一律當 any：後端回傳的欄位依表而異，逐表寫型別的成本大於好處。
-export function Table({ rows, columns, onRow, empty }: { rows: any[]; columns: Column<any>[]; onRow?: (r: any) => void; empty?: string }) {
+export function Table({ rows, columns, onRow, onRowIntent, empty }: { rows: any[]; columns: Column<any>[]; onRow?: (r: any) => void; onRowIntent?: (r: any) => void; empty?: string }) {
+  // 滑鼠停在某列一下（或手指按下）就先開始載入，點下去時資料多半已經在路上
+  const intentTimer = useRef<number | undefined>(undefined);
+  const intent = onRowIntent ? (r: any) => ({
+    onMouseEnter: () => { window.clearTimeout(intentTimer.current); intentTimer.current = window.setTimeout(() => onRowIntent(r), 120); },
+    onMouseLeave: () => window.clearTimeout(intentTimer.current),
+    onTouchStart: () => onRowIntent(r),
+    onFocus: () => onRowIntent(r),
+  }) : () => ({});
   if (!rows.length) return <Empty text={empty || "沒有資料"} />;
   return (
     <div className="table-wrap">
@@ -289,7 +410,7 @@ export function Table({ rows, columns, onRow, empty }: { rows: any[]; columns: C
         <tbody>
           {rows.map((r, i) => (
             <tr key={r.id || i} className={(onRow ? "clickable" : "") + (r._pending ? " pending" : "")} tabIndex={onRow ? 0 : undefined}
-              onClick={onRow ? () => onRow(r) : undefined} onKeyDown={onRow ? e => { if (e.key === "Enter") onRow(r); } : undefined}>
+              onClick={onRow ? () => onRow(r) : undefined} onKeyDown={onRow ? e => { if (e.key === "Enter") onRow(r); } : undefined} {...intent(r)}>
               {columns.map(c => <td key={c.key} className={(c.num ? "num " : "") + (c.hideSm ? "hide-sm" : "")}>{c.render ? c.render(r) : String((r as any)[c.key] ?? "—")}</td>)}
             </tr>
           ))}
