@@ -27,6 +27,9 @@ const TASK_FIELDS_ = ['category', 'title', 'owner_account', 'assistant_account',
 const TASK_PROGRESS_FIELDS_ = ['status', 'progress_note', 'next_step', 'blocker', 'waiting_on'];
 const TEMPLATE_FIELDS_ = ['category', 'title', 'offset_days', 'priority', 'role', 'done_criteria', 'tip', 'sort', 'project_types'];
 
+// 專案列表用到的表（結果暫存依這些表的版本判斷要不要重算）
+const PROJECT_LIST_TABLES_ = ['projects', 'project_tasks'];
+
 const ProjectService = {
   /** 能不能看這個專案的財務欄位：財務角色，或是這個專案的 PM。 */
   canSeeFinance(ctx, project) {
@@ -511,7 +514,7 @@ function projectRoutes_() {
     'project.clientContacts': { roles: INTERNAL_ROLES_, handler: p => clientContacts_(p.client_id || null) },
     'project.options': { roles: INTERNAL_ROLES_, handler: () =>
       ({ stages: PROJECT_STAGES, statuses: TASK_STATUSES, priorities: TASK_PRIORITIES, categories: TASK_CATEGORIES }) },
-    'project.list': { roles: INTERNAL_ROLES_, handler: (p, ctx) => ProjectService.list(ctx) },
+    'project.list': { roles: INTERNAL_ROLES_, prefetch: PROJECT_LIST_TABLES_, resultCache: { tables: PROJECT_LIST_TABLES_ }, handler: (p, ctx) => ProjectService.list(ctx) },
     'project.get': { roles: INTERNAL_ROLES_, prefetch: ['projects', 'people', 'clients', 'suppliers', 'supplier_bookings', 'project_tasks', 'meetings', 'budget_lines', 'site_surveys', 'project_changes', 'expense_claims', 'attendance', 'dispatch_assignments'], handler: (p, ctx) => ProjectService.get(requireString_(p, 'id'), ctx) },
     'project.create': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
       ProjectService.create(pickAllowed_(p.record || {}, PROJECT_FIELDS_, '專案'), ctx, { applyTemplate: p.applyTemplate === true }) },

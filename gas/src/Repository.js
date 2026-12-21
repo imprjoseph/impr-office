@@ -19,6 +19,7 @@ let repositories_ = {};
 
 function repo_(tableName) {
   if (!repositories_[tableName]) repositories_[tableName] = new SheetRepository(tableName);
+  noteTableRead_(tableName);
   return repositories_[tableName];
 }
 
@@ -41,13 +42,12 @@ function forgetReads_() {
  */
 function prefetch_(tableNames) {
   const need = [];
-  tableNames.forEach(name => {
-    const repo = repo_(name);
-    if (repo.memo_) return;
-    if (repo.def.cache) {
-      const cached = repo.cacheGet_();
-      if (cached) { repo.memo_ = cached; return; }
-    }
+  const repos = tableNames.filter((n, i) => tableNames.indexOf(n) === i).map(repo_).filter(r => !r.memo_);
+  // 有快取的表：目錄鍵一次 getAll、分塊再一次 getAll（以前每張表各問一次快取）
+  const cachedRepos = repos.filter(r => r.def.cache);
+  const fromCache = cachedRepos.length ? cacheGetMany_(cachedRepos) : {};
+  repos.forEach(repo => {
+    if (fromCache[repo.tableName]) { repo.memo_ = fromCache[repo.tableName]; return; }
     need.push(repo);
   });
   if (need.length < 2 || !sheetsApiUsable_()) return;
@@ -68,6 +68,34 @@ function prefetch_(tableNames) {
     const repo = need[i];
     try { repo.acceptValues_(fromApiValues_(vr.values || [])); } catch (e) { /* 表頭不符等狀況交給之後的正常讀取回報 */ }
   });
+}
+
+/** 多張表的快取一起讀：回傳 { 表名: 紀錄陣列 }，沒有或不完整的不放。 */
+function cacheGetMany_(repos) {
+  const out = {};
+  try {
+    const cache = CacheService.getScriptCache();
+    const heads = cache.getAll(repos.map(r => r.cacheKey_()));
+    const chunked = [];
+    repos.forEach(r => {
+      const head = heads[r.cacheKey_()];
+      if (!head) return;
+      if (head.charAt(0) === '[') { out[r.tableName] = JSON.parse(head); return; }
+      const meta = JSON.parse(head);
+      const keys = [];
+      for (let i = 0; i < meta.n; i++) keys.push(r.cacheKey_() + ':' + meta.v + ':' + i);
+      chunked.push({ r, keys });
+    });
+    if (!chunked.length) return out;
+    const parts = cache.getAll([].concat.apply([], chunked.map(c => c.keys)));
+    chunked.forEach(c => {
+      if (c.keys.some(k => typeof parts[k] !== 'string')) return;
+      try { out[c.r.tableName] = JSON.parse(c.keys.map(k => parts[k]).join('')); } catch (e) { /* 不完整就重讀 */ }
+    });
+  } catch (e) {
+    console.warn('讀快取失敗，改讀試算表：' + e.message);
+  }
+  return out;
 }
 
 const SHEETS_API_OFF_KEY_ = 'sheetsapi:off';
@@ -440,6 +468,7 @@ class SheetRepository {
 
   invalidate_() {
     this.memo_ = null;
+    noteTableWrite_(this.tableName);
     if (this.def.cache) CacheService.getScriptCache().remove(this.cacheKey_());
   }
 }

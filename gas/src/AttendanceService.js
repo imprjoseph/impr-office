@@ -480,6 +480,12 @@ function selfAttendanceRoutes_(prefix, roles) {
   };
 }
 
+// 各考勤畫面用到的表：一次讀回（prefetch），結果暫存也依這些表的版本判斷
+const ATT_MINE_TABLES_ = ['attendance', 'leaves', 'overtime', 'corrections'];
+const ATT_PAGE_TABLES_ = ATT_MINE_TABLES_.concat(['devices', 'settings']);
+const ATT_PENDING_TABLES_ = ['leaves', 'overtime', 'corrections', 'attendance', 'people'];
+const ATT_MONTHLY_TABLES_ = ['people', 'attendance', 'leaves', 'overtime'];
+
 function attendanceRoutes_() {
   const idArgs = p => [requireString_(p, 'id'), requireString_(p, 'expectedUpdatedAt')];
   return {
@@ -489,7 +495,13 @@ function attendanceRoutes_() {
     'attendance.options': { roles: INTERNAL_ROLES_, handler: () => ({ tripReasons: TRIP_REASONS, leaveTypes: LEAVE_TYPES, flags: FLAG_LABELS }) },
     'attendance.punch': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
       AttendanceService.punch(pickAllowed_(p, ['punch', 'ip', 'device_key', 'location', 'reason', 'reason_note', 'lat', 'lng', 'client_at'], '打卡'), ctx) },
-    'attendance.mine': { roles: INTERNAL_ROLES_, handler: (p, ctx) => AttendanceService.mine(requireString_(p, 'month'), ctx) },
+    'attendance.mine': { roles: INTERNAL_ROLES_, prefetch: ATT_MINE_TABLES_, resultCache: { tables: ATT_MINE_TABLES_ }, handler: (p, ctx) => AttendanceService.mine(requireString_(p, 'month'), ctx) },
+    // 考勤頁一次拿齊：我的紀錄、選項、這台設備算不算辦公室（以前要 3 個請求，其中一個要等查完 IP 才送）
+    'attendance.page': { roles: INTERNAL_ROLES_, prefetch: ATT_PAGE_TABLES_, resultCache: { tables: ATT_PAGE_TABLES_ }, handler: (p, ctx) => ({
+      mine: AttendanceService.mine(requireString_(p, 'month'), ctx),
+      options: { tripReasons: TRIP_REASONS, leaveTypes: LEAVE_TYPES, flags: FLAG_LABELS },
+      where: p.ip ? whereAmI_(String(p.ip), p.device_key ? String(p.device_key) : null) : null,
+    }) },
     'attendance.applyLeave': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
       AttendanceService.applyLeave(pickAllowed_(p.record || {}, ['leave_type', 'start_date', 'start_time', 'end_date', 'end_time', 'reason'], '假單'), ctx) },
     'attendance.cancelLeave': { roles: INTERNAL_ROLES_, handler: (p, ctx) => AttendanceService.cancelLeave(...idArgs(p), ctx) },
@@ -497,12 +509,12 @@ function attendanceRoutes_() {
       AttendanceService.applyOvertime(pickAllowed_(p.record || {}, ['work_date', 'plan_start', 'plan_end', 'reason', 'project_id'], '加班單'), ctx) },
     'attendance.applyCorrection': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
       AttendanceService.applyCorrection(pickAllowed_(p.record || {}, ['work_date', 'punch', 'request_time', 'reason'], '補卡'), ctx) },
-    'attendance.pending': { roles: [ROLES.ADMIN, ROLES.MANAGER], handler: (p, ctx) => AttendanceService.pending(ctx) },
+    'attendance.pending': { roles: [ROLES.ADMIN, ROLES.MANAGER], prefetch: ATT_PENDING_TABLES_, resultCache: { tables: ATT_PENDING_TABLES_ }, handler: (p, ctx) => AttendanceService.pending(ctx) },
     'attendance.review': { roles: [ROLES.ADMIN, ROLES.MANAGER], handler: (p, ctx) =>
       AttendanceService.review(requireString_(p, 'kind'), ...idArgs(p), p.approve === true, p.note, ctx) },
     'attendance.reviewTrips': { roles: [ROLES.ADMIN, ROLES.MANAGER], handler: (p, ctx) =>
       AttendanceService.reviewTrips(requireArray_(p, 'ids'), p.approve === true, p.note, ctx) },
-    'attendance.monthly': { roles: [ROLES.ADMIN, ROLES.MANAGER, ROLES.ACCOUNTANT], handler: (p, ctx) =>
+    'attendance.monthly': { roles: [ROLES.ADMIN, ROLES.MANAGER, ROLES.ACCOUNTANT], prefetch: ATT_MONTHLY_TABLES_, resultCache: { tables: ATT_MONTHLY_TABLES_ }, handler: (p, ctx) =>
       AttendanceService.monthly(requireString_(p, 'month'), ctx) },
   };
 }

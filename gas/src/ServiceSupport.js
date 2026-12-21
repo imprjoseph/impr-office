@@ -34,7 +34,8 @@ function withScriptLock_(fn) {
     return fn();
   } finally {
     lockDepth_ = 0;
-    lock.releaseLock();
+    // 寫入送出、換資料版本後才放開鎖：下一個拿到鎖或讀暫存的人一定看到新資料
+    try { publishTableWrites_(); } finally { lock.releaseLock(); }
   }
 }
 

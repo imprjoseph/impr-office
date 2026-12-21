@@ -121,6 +121,7 @@ function createGasGlobals() {
     globals: {
       console,
       SpreadsheetApp: {
+        flush: () => {},
         openById: id => {
           const found = id === spreadsheet.getId() ? spreadsheet : created.find(s => s.getId() === id);
           if (!found) throw new Error('not found: ' + id);

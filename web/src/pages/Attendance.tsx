@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, call } from "../api";
+import { lookupIp, recentIp } from "../ip";
 import { Badge, Loading, Modal, Page, RecordForm, Table, Tabs, useAction, useLoad, useLookups, useToast } from "../ui";
 
 const FLAG: Record<string, string> = { LATE: "遲到", EARLY: "早退", UNAPPROVED_OT: "未申請延時" };
@@ -47,19 +48,28 @@ export function Mine({ api = "attendance." }: { api?: string }) {
   const self = api === "attendance." ? { mine: "attendance.mine", options: "attendance.options" } : { mine: api + "attendanceMine", options: api + "attendanceOptions" };
   const lk = useLookups();
   const [month, setMonth] = useState(thisMonth());
-  const { data, error, loading, reload } = useLoad<any>(self.mine, { month });
-  const opts = useLoad<any>(self.options);
+  const isStaff = api === "attendance.";
+  // 同仁：一個請求拿齊紀錄、選項、這台設備（attendance.page）；對外 IP 先用 10 分鐘內查過的，不必先等查 IP
+  const [ip0] = useState(() => (isStaff ? recentIp() : ""));
+  const page = useLoad<any>(isStaff ? "attendance.page" : null, { month, ip: ip0 || null, device_key: isStaff ? deviceKey() : null });
+  const mineLoad = useLoad<any>(isStaff ? null : self.mine, { month });
+  const optsLoad = useLoad<any>(isStaff ? null : self.options);
+  const { data, error, loading, reload } = isStaff
+    ? { data: page.data ? page.data.mine : null, error: page.error, loading: page.loading, reload: page.reload }
+    : mineLoad;
+  const opts = { data: isStaff ? page.data?.options : optsLoad.data };
   const [form, setForm] = useState<string | null>(null);
   const [trip, setTrip] = useState<string | null>(null);
   const [tripAt, setTripAt] = useState(0);
-  const [ip, setIp] = useState("");
-  const ipRef = useRef("");
+  const [ip, setIp] = useState(ip0);
+  const ipRef = useRef(ip0);
   const { busy, run } = useAction();
   const toast = useToast();
-  const isStaff = api === "attendance.";
-  useEffect(() => { fetch("https://api.ipify.org?format=json").then(r => r.json()).then(j => { ipRef.current = j.ip; setIp(j.ip); }).catch(() => setIp("")); }, []);
-  // 這台設備算不算辦公室：事先知道，打卡時就不必等後端回覆才決定要不要填出差資訊
-  const where = useLoad<any>(isStaff && ip ? "attendance.whereAmI" : null, { ip, device_key: deviceKey() }, [ip]);
+  // 每次進來仍重查一次 IP（換了網路才會不同）；不同才另外問一次這台設備算不算辦公室
+  useEffect(() => { lookupIp().then(v => { ipRef.current = v; setIp(v); }).catch(() => setIp(ip0)); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const whereLoad = useLoad<any>(isStaff && ip && ip !== ip0 ? "attendance.whereAmI" : null, { ip, device_key: deviceKey() }, [ip]);
+  const useOwnWhere = !!ip && ip !== ip0;
+  const where = { data: useOwnWhere ? whereLoad.data : (page.data?.where ?? null), reload: () => { useOwnWhere ? whereLoad.reload() : page.reload(); } };
   const [queue, setQueue] = useState<QueuedPunch[]>(() => readQueue().filter(q => q.account === lk.me.account));
   const [done, setDone] = useState("");
   const inflight = useRef<Record<string, boolean>>({});

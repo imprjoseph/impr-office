@@ -14,7 +14,9 @@ module.exports = (test, { assert }) => {
     return ids;
   };
   const reads = env => Object.values(env.spreadsheet.sheets).reduce((n, s) => n + s.calls.getValues, 0);
-  const reset = env => { Object.values(env.spreadsheet.sheets).forEach(s => s.resetCalls()); env.sheetsApiCalls = 0; };
+  // 這組測讀表的方式，先把算好的結果暫存清掉（結果暫存另外測）
+  const dropResults = env => [...env.cacheStore.keys()].filter(k => k.startsWith('rc:')).forEach(k => env.cacheStore.delete(k));
+  const reset = env => { Object.values(env.spreadsheet.sheets).forEach(s => s.resetCalls()); env.sheetsApiCalls = 0; dropResults(env); };
 
   test('[效能] 首頁與專案頁：一次 batchGet 讀完，不再逐表 getValues；API 失敗時改逐表讀，結果相同', env => {
     const { call } = env;

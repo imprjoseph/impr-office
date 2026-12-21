@@ -27,6 +27,7 @@ function resetRequestState_() {
   props_ = null;
   spreadsheet_ = null;
   resetRepositories_();
+  if (typeof touchedTables_ !== 'undefined') { touchedTables_ = {}; tablesRead_ = null; }
 }
 
 function getSpreadsheet_() {

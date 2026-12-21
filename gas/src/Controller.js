@@ -39,9 +39,15 @@ function dispatchAction_(action, token, payload) {
   // 每條路由都要宣告 roles；沒宣告視為設定錯誤而不是預設開放，避免新路由忘了設權限就對所有人開放。
   if (!route.roles || !route.roles.length) throw new AppError(ERROR_CODES.FORBIDDEN, '操作未設定權限：' + action);
   requireRole_(ctx, route.roles);
+  const input = normalizeInput_(payload || {});
   // 要讀很多張表的頁面，先一次讀回來（見 prefetch_）
-  if (route.prefetch) prefetch_(typeof route.prefetch === 'function' ? route.prefetch(ctx) : route.prefetch);
-  return route.handler(normalizeInput_(payload || {}), ctx);
+  const run = () => {
+    if (route.prefetch) prefetch_(typeof route.prefetch === 'function' ? route.prefetch(ctx) : route.prefetch);
+    return route.handler(input, ctx);
+  };
+  // 算好的結果暫存（見 ResultCache.js）：資料沒變就不讀表、不重算
+  if (route.resultCache) return cachedResult_(action, ctx, input, routeCacheTables_(route, ctx), run);
+  return run();
 }
 
 /**
@@ -88,22 +94,49 @@ function bootFor_(ctx, withDashboard, page) {
   const allowed = action => routes[action] && hasRole_(ctx, routes[action].roles);
   const out = { me: ctx, lookups: null, dashboard: null, options: null, page: null };
   if (!hasRole_(ctx, INTERNAL_ROLES_)) return out;
-  const dash = withDashboard && allowed('dashboard.me');
-  const want = page && typeof page === 'object' && BOOT_PAGES_.indexOf(page.action) !== -1 && allowed(page.action)
-    ? routes[page.action] : null;
-  const pagePayload = want && page.payload && typeof page.payload === 'object' ? page.payload : {};
-  const pageTables = want && want.prefetch ? (typeof want.prefetch === 'function' ? want.prefetch(ctx) : want.prefetch) : [];
-  prefetch_(['people', 'projects', 'project_tasks', 'budget_lines', 'clients', 'suppliers']
-    .concat(dash ? dashboardTables_(ctx) : [], pageTables));
+  const want = page && typeof page === 'object' && BOOT_PAGES_.indexOf(page.action) !== -1 && allowed(page.action) ? page.action : null;
+  const pagePayload = want && page.payload && typeof page.payload === 'object' ? normalizeInput_(page.payload) : {};
+
   out.lookups = {};
-  Object.keys(BOOT_LOOKUPS_).forEach(k => { out.lookups[k] = allowed(BOOT_LOOKUPS_[k]) ? routes[BOOT_LOOKUPS_[k]].handler({}, ctx) : []; });
+  Object.keys(BOOT_LOOKUPS_).forEach(k => { out.lookups[k] = []; });
+  // 要算的各部分；有結果暫存的先查暫存，沒中的才一起讀表
+  const jobs = [];
+  Object.keys(BOOT_LOOKUPS_).forEach(k => {
+    if (allowed(BOOT_LOOKUPS_[k])) jobs.push({ action: BOOT_LOOKUPS_[k], payload: {}, set: v => { out.lookups[k] = v; } });
+  });
+  if (withDashboard && allowed('dashboard.me')) jobs.push({ action: 'dashboard.me', payload: {}, set: v => { out.dashboard = v; } });
+  if (want) jobs.push({ action: want, payload: pagePayload, page: true, set: v => { out.page = { action: want, payload: pagePayload, data: v }; } });
+
+  const tablesOf = r => (r.prefetch ? (typeof r.prefetch === 'function' ? r.prefetch(ctx) : r.prefetch) : []);
+  const misses = [];
+  jobs.forEach(j => {
+    const r = routes[j.action];
+    if (r.resultCache) {
+      j.tables = routeCacheTables_(r, ctx);
+      j.look = resultCacheLookup_(j.action, ctx, j.payload, j.tables);
+      if (j.look.hit !== undefined) { j.set(j.look.hit); return; }
+    }
+    misses.push(j);
+  });
+  let need = [];
+  misses.forEach(j => { need = need.concat(tablesOf(routes[j.action]), j.tables || []); });
+  if (misses.some(j => /\.list$/.test(j.action))) need = need.concat(['people', 'projects', 'project_tasks', 'clients', 'suppliers']);
+  if (need.length) prefetch_(need.filter((t, i) => need.indexOf(t) === i));
+
+  misses.forEach(j => {
+    const r = routes[j.action];
+    const run = () => r.handler(j.payload, ctx);
+    try {
+      j.set(j.look ? resultCacheCompute_(j.look, j.tables, run, j.action) : run());
+    } catch (e) {
+      // 直接開的那一頁找不到、沒權限等錯誤不擋開站：前端拿不到就照常自己載入，錯誤由那一頁顯示
+      if (!j.page) throw e;
+      out.page = null;
+    }
+  });
+
   out.options = {};
   BOOT_OPTIONS_.forEach(a => { if (allowed(a)) out.options[a] = routes[a].handler({}, ctx); });
-  if (dash) out.dashboard = routes['dashboard.me'].handler({}, ctx);
-  if (want) {
-    // 找不到、沒權限等錯誤不擋開站：前端拿不到就照常自己載入，錯誤訊息由那一頁顯示
-    try { out.page = { action: page.action, payload: pagePayload, data: want.handler(pagePayload, ctx) }; } catch (e) { out.page = null; }
-  }
   return out;
 }
 

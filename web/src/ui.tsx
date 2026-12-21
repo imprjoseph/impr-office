@@ -33,7 +33,7 @@ const STORE_KEY = "impr_office_snapshot_v1";
 const STORE_MAX_AGE = 24 * 3600e3;
 const STORE_MAX_CHARS = 1500000;
 const STORE_MAX_PROJECTS = 8;
-const persistable = (memoKey: string) => /^(session\.boot|dashboard\.me|project\.list|project\.get|survey\.get)\|/.test(memoKey) || STATIC_ACTIONS.has(memoKey.split("|")[0]);
+const persistable = (memoKey: string) => /^(session\.boot|dashboard\.me|project\.list|project\.get|survey\.get|attendance\.page)\|/.test(memoKey) || STATIC_ACTIONS.has(memoKey.split("|")[0]);
 const tokenTag = () => { const t = getToken(); return t ? t.slice(-24) : ""; };
 let storeTimer: number | undefined;
 let storeOrder: string[] = [];

@@ -7,6 +7,7 @@ import { BarChart3, Briefcase, Calculator, Building2, CalendarClock, ClipboardLi
   Receipt, Settings, Sparkles, Truck, Users, UserRoundCog, X, MessagesSquare } from "lucide-react";
 import { call, hasValidToken, LOGIN_EVENT, logout, Me } from "./api";
 import { Login, PasswordModal } from "./pages/Login";
+import { lookupIp, recentIp } from "./ip";
 import { clearLoadMemo, Loading, LookupProvider, primeLoad, restoreSnapshot, waitForBoot, ToastProvider, useLookups } from "./ui";
 import Dashboard from "./pages/Dashboard";
 
@@ -209,6 +210,8 @@ export default function App() {
       // 畫面出來後，趁空檔先下載最常用的專案頁
       const idle = (window as any).requestIdleCallback || ((f: () => void) => setTimeout(f, 1500));
       if (b.me.role !== "dispatch") idle(() => { projects(); });
+      // 先查好對外 IP（打卡判斷辦公室用），進考勤頁就不必先等它
+      idle(() => { if (!recentIp()) lookupIp().catch(() => undefined); });
     }).catch(e => { if (e.code !== "TOKEN") setError(e.message); });
   }, [needLogin]); // eslint-disable-line react-hooks/exhaustive-deps
   if (needLogin) return <Login onDone={() => setNeedLogin(false)} />;
