@@ -136,11 +136,15 @@ function createGasGlobals() {
       PropertiesService: {
         getScriptProperties: () => ({
           getProperty: k => (k in properties ? properties[k] : null),
+          // 回傳同一個物件：測試直接改 properties 時，程式讀到的也會跟著變
+          getProperties: () => properties,
           setProperty: (k, v) => { properties[k] = v; },
         }),
       },
       Utilities: {
         getUuid: () => crypto.randomUUID(),
+        // 測試的「腳本時區」當 UTC（和 formatDate 一致）
+        parseDate: (text, tz, pattern) => new Date(String(text).replace(' ', 'T') + 'Z'),
         DigestAlgorithm: { SHA_256: 'sha256' },
         Charset: { UTF_8: 'utf8' },
         // gzip、base64、Blob：用 Node 的 zlib 與 Buffer 模擬（位元組陣列用 signed byte，和 Apps Script 一樣）
@@ -197,13 +201,30 @@ function createGasGlobals() {
         MimeType: { JSON: 'json' },
         createTextOutput: text => ({ text, setMimeType() { return this; } }),
       },
+      // Sheets 進階服務：batchGet 一次讀多張表。和真的一樣：每列尾端空白格省略、日期格回序號。
+      Sheets: {
+        Spreadsheets: { Values: { batchGet: (id, opts) => {
+          env.sheetsApiCalls = (env.sheetsApiCalls || 0) + 1;
+          if (env.sheetsApiFail) throw new Error('API has not been enabled');
+          return { valueRanges: opts.ranges.map(r => {
+            const sheet = spreadsheet.getSheetByName(r.replace(/^'|'$/g, '').replace(/''/g, "'"));
+            const values = (sheet ? sheet.data : []).map(row => {
+              const out = row.map(v => (v instanceof Date ? v.getTime() / 86400000 + 25569 : v));
+              while (out.length && (out[out.length - 1] === '' || out[out.length - 1] === null || out[out.length - 1] === undefined)) out.pop();
+              return out;
+            });
+            return { range: r, values };
+          }) };
+        } } },
+      },
       CacheService: {
         getScriptCache: () => ({
           get: k => { cacheCalls.get++; return cacheStore.has(k) ? cacheStore.get(k) : null; },
-          put: (k, v) => { cacheCalls.put++; cacheStore.set(k, v); },
+          // 和真的一樣：單值超過 100KB 會丟錯
+          put: (k, v) => { if (Buffer.byteLength(String(v)) > 100 * 1024) throw new Error('Argument too large: value'); cacheCalls.put++; cacheStore.set(k, v); },
           remove: k => { cacheCalls.remove++; cacheStore.delete(k); },
           getAll: keys => { cacheCalls.get++; const o = {}; keys.forEach(k => { if (cacheStore.has(k)) o[k] = cacheStore.get(k); }); return o; },
-          putAll: obj => { cacheCalls.put++; Object.keys(obj).forEach(k => cacheStore.set(k, obj[k])); },
+          putAll: obj => { Object.keys(obj).forEach(k => { if (Buffer.byteLength(String(obj[k])) > 100 * 1024) throw new Error('Argument too large: value'); }); cacheCalls.put++; Object.keys(obj).forEach(k => cacheStore.set(k, obj[k])); },
         }),
       },
     },

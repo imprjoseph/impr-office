@@ -8,7 +8,7 @@ const GOV_TENDER_TAB_ = '符合案件';
 const GOV_TENDER_CACHE_KEY_ = 'gov-tenders-v1';
 
 function govTenderSheet_() {
-  const id = PropertiesService.getScriptProperties().getProperty('GOV_TENDER_SHEET_ID') || GOV_TENDER_SHEET_DEFAULT_;
+  const id = prop_('GOV_TENDER_SHEET_ID') || GOV_TENDER_SHEET_DEFAULT_;
   const sheet = SpreadsheetApp.openById(id).getSheetByName(GOV_TENDER_TAB_);
   if (!sheet) throw new AppError(ERROR_CODES.VALIDATION, '政府標案資料庫找不到「' + GOV_TENDER_TAB_ + '」分頁');
   return sheet;
@@ -141,7 +141,7 @@ const PublicTenderService = {
       totalAll: all.length,
       groups: Object.keys(groups).sort(),
       sheetUrl: 'https://docs.google.com/spreadsheets/d/' +
-        (PropertiesService.getScriptProperties().getProperty('GOV_TENDER_SHEET_ID') || GOV_TENDER_SHEET_DEFAULT_) + '/edit',
+        (prop_('GOV_TENDER_SHEET_ID') || GOV_TENDER_SHEET_DEFAULT_) + '/edit',
       // 未截標的一次全給（前端自己篩選，換條件不用再等伺服器）；含已截標的只給最新 300 筆
       rows: rows.slice(0, includeClosed ? 300 : 2000).map(t => Object.assign(t, { tracked_id: tracked[t.agency + '|' + t.tender_no] || null })),
     };

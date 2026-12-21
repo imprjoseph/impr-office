@@ -512,7 +512,7 @@ function projectRoutes_() {
     'project.options': { roles: INTERNAL_ROLES_, handler: () =>
       ({ stages: PROJECT_STAGES, statuses: TASK_STATUSES, priorities: TASK_PRIORITIES, categories: TASK_CATEGORIES }) },
     'project.list': { roles: INTERNAL_ROLES_, handler: (p, ctx) => ProjectService.list(ctx) },
-    'project.get': { roles: INTERNAL_ROLES_, handler: (p, ctx) => ProjectService.get(requireString_(p, 'id'), ctx) },
+    'project.get': { roles: INTERNAL_ROLES_, prefetch: ['projects', 'people', 'clients', 'suppliers', 'supplier_bookings', 'project_tasks', 'meetings', 'budget_lines', 'site_surveys', 'project_changes', 'expense_claims', 'attendance', 'dispatch_assignments'], handler: (p, ctx) => ProjectService.get(requireString_(p, 'id'), ctx) },
     'project.create': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
       ProjectService.create(pickAllowed_(p.record || {}, PROJECT_FIELDS_, '專案'), ctx, { applyTemplate: p.applyTemplate === true }) },
     'project.update': { roles: INTERNAL_ROLES_, handler: (p, ctx) => {
@@ -554,7 +554,7 @@ function projectRoutes_() {
     'meeting.create': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
       MeetingService.createWithTasks(pickAllowed_(p.meeting || {}, MEETING_FIELDS_, '會議'),
         requireArray_(p, 'tasks').map((t, i) => pickAllowed_(t, TASK_FIELDS_.concat(['project_id']), '第 ' + (i + 1) + ' 筆待辦')), ctx) },
-    'meeting.list': { roles: INTERNAL_ROLES_, handler: () => MeetingService.list() },
+    'meeting.list': { roles: INTERNAL_ROLES_, prefetch: ['meetings', 'project_tasks', 'projects'], handler: () => MeetingService.list() },
     'meeting.types': { roles: INTERNAL_ROLES_, handler: () => MEETING_TYPES },
     'meeting.get': { roles: INTERNAL_ROLES_, handler: p => MeetingService.get(requireString_(p, 'id')) },
     'meeting.actionItems': { roles: INTERNAL_ROLES_, handler: p => MeetingService.actionItems(p.includeDone === true) },

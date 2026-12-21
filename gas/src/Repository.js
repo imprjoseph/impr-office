@@ -10,6 +10,9 @@
 
 const CACHE_TTL_SECONDS_ = 6 * 60 * 60;
 const CACHE_VERSION_ = 'v1';
+// 中文一個字 UTF-8 佔 3 bytes：3 萬字約 90KB，留在 100KB 上限內
+const CACHE_CHUNK_CHARS_ = 30000;
+const CACHE_MAX_CHUNKS_ = 60;
 
 // 每次 GAS 執行都是全新的全域環境，所以這裡的實例就是「請求內記憶體」那一層快取。
 let repositories_ = {};
@@ -23,6 +26,69 @@ function resetRepositories_() {
   repositories_ = {};
 }
 
+/**
+ * 進入 script lock 時呼叫：鎖外讀到的資料可能已被別人改過，鎖內的判斷（檔期衝突、預算、庫存）一律重讀。
+ * 請求內的記憶不清快取（CacheService 由寫入時清）。
+ */
+function forgetReads_() {
+  Object.keys(repositories_).forEach(k => { repositories_[k].memo_ = null; });
+}
+
+/**
+ * 一次讀多張表：用 Sheets API 的 batchGet 一次往返取回，而不是每張表各一次 getValues。
+ * 首頁、專案頁要讀 10 張以上的表，這是最大的等待來源。
+ * 快取裡有的、這次請求已讀過的不再讀。API 不能用時（沒開進階服務、配額）就照舊一張一張讀，不影響功能。
+ */
+function prefetch_(tableNames) {
+  const need = [];
+  tableNames.forEach(name => {
+    const repo = repo_(name);
+    if (repo.memo_) return;
+    if (repo.def.cache) {
+      const cached = repo.cacheGet_();
+      if (cached) { repo.memo_ = cached; return; }
+    }
+    need.push(repo);
+  });
+  if (need.length < 2 || !sheetsApiUsable_()) return;
+  let res;
+  try {
+    res = Sheets.Spreadsheets.Values.batchGet(getSpreadsheet_().getId(), {
+      ranges: need.map(r => "'" + r.def.sheet.replace(/'/g, "''") + "'"),
+      valueRenderOption: 'UNFORMATTED_VALUE',
+      dateTimeRenderOption: 'SERIAL_NUMBER',
+      majorDimension: 'ROWS',
+    });
+  } catch (e) {
+    console.warn('batchGet 失敗，改逐表讀取：' + e.message);
+    CacheService.getScriptCache().put(SHEETS_API_OFF_KEY_, '1', 30 * 60);
+    return;
+  }
+  (res.valueRanges || []).forEach((vr, i) => {
+    const repo = need[i];
+    try { repo.acceptValues_(fromApiValues_(vr.values || [])); } catch (e) { /* 表頭不符等狀況交給之後的正常讀取回報 */ }
+  });
+}
+
+const SHEETS_API_OFF_KEY_ = 'sheetsapi:off';
+function sheetsApiUsable_() {
+  if (typeof Sheets === 'undefined' || !Sheets.Spreadsheets) return false;
+  return !CacheService.getScriptCache().get(SHEETS_API_OFF_KEY_);
+}
+
+/**
+ * API 回來的值轉成和 getValues 一樣：尾端空白格補 ''、日期序號轉成 Date。
+ * 日期欄平常是純文字格式，只有被人改成日期格式的儲存格才會是序號。
+ */
+function fromApiValues_(rows) {
+  const width = rows.reduce((w, r) => Math.max(w, r.length), 0);
+  return rows.map(r => {
+    const out = r.slice();
+    while (out.length < width) out.push('');
+    return out;
+  });
+}
+
 class SheetRepository {
   constructor(tableName) {
     const def = TABLES[tableName];
@@ -31,6 +97,35 @@ class SheetRepository {
     this.def = def;
     this.columns = tableColumns_(def);
     this.memo_ = null;
+  }
+
+  /** 收下一次讀回的整張表（prefetch_ 用）。 */
+  acceptValues_(values) {
+    if (!values.length) return;
+    this.memo_ = this.recordsFrom_(values, true);
+    if (this.def.cache) this.cachePut_(this.memo_);
+  }
+
+  recordsFrom_(values, fromApi) {
+    const index = this.indexHeader_(values[0]);
+    const records = [];
+    for (let i = 1; i < values.length; i++) {
+      // 跳過整列清空的空白列（手動刪內容但沒刪列時會出現）。
+      if (values[i][index.id] === '' || values[i][index.id] === undefined) continue;
+      records.push(this.toRecord_(fromApi ? this.fixApiRow_(values[i], index) : values[i], index));
+    }
+    return records;
+  }
+
+  /** API 把日期格式的儲存格回成序號；日期、時間欄轉回 Date，其他欄位和 getValues 一樣。 */
+  fixApiRow_(row, index) {
+    this.columns.forEach(col => {
+      const v = row[index[col.name]];
+      if (typeof v === 'number' && (col.type === COLUMN_TYPES.DATE || col.type === COLUMN_TYPES.DATETIME)) {
+        row[index[col.name]] = serialToDate_(v);
+      }
+    });
+    return row;
   }
 
   // ---------- 讀取 ----------
@@ -207,28 +302,21 @@ class SheetRepository {
       const cached = this.cacheGet_();
       if (cached) return (this.memo_ = cached);
     }
-    const values = this.sheet_().getDataRange().getValues();
-    const index = this.indexHeader_(values[0]);
-    const records = [];
-    for (let i = 1; i < values.length; i++) {
-      // 跳過整列清空的空白列（手動刪內容但沒刪列時會出現）。
-      if (values[i][index.id] === '') continue;
-      records.push(this.toRecord_(values[i], index));
-    }
-    // 交易表不留 memo：同一請求內讀第二次也要拿到最新值，避免檔期/預算判斷用到舊資料。
-    if (this.def.cache) {
-      this.memo_ = records;
-      this.cachePut_(records);
-    }
+    const records = this.recordsFrom_(this.sheet_().getDataRange().getValues(), false);
+    // 同一請求內重複讀同一張表只讀一次。寫入會清掉；進入 script lock 也會清（forgetReads_），
+    // 所以檔期、預算這類要在鎖內判斷的，一定拿到最新值。
+    this.memo_ = records;
+    if (this.def.cache) this.cachePut_(records);
     return records;
   }
 
   sheet_() {
+    if (this.sheetObj_) return this.sheetObj_;
     const sheet = getSpreadsheet_().getSheetByName(this.def.sheet);
     if (!sheet) {
       throw new AppError(ERROR_CODES.SCHEMA, '找不到分頁 ' + this.def.sheet + '，請先執行 setupSheets()');
     }
-    return sheet;
+    return (this.sheetObj_ = sheet);
   }
 
   indexHeader_(header) {
@@ -308,16 +396,44 @@ class SheetRepository {
     return cacheKeyFor_(getSpreadsheet_().getId(), this.tableName);
   }
 
+  /**
+   * CacheService 一個值最多 100KB，資料多的表（專案、人員）以前放不進去，每次都重讀試算表。
+   * 改成切塊存：目錄鍵記「第幾版、幾塊」，各塊鍵帶版本號，寫到一半或過期的不會被拼錯。
+   */
   cacheGet_() {
-    const json = CacheService.getScriptCache().get(this.cacheKey_());
-    return json ? JSON.parse(json) : null;
+    const cache = CacheService.getScriptCache();
+    const key = this.cacheKey_();
+    const head = cache.get(key);
+    if (!head) return null;
+    if (head.charAt(0) === '[') return JSON.parse(head);
+    let meta;
+    try { meta = JSON.parse(head); } catch (e) { return null; }
+    const keys = [];
+    for (let i = 0; i < meta.n; i++) keys.push(key + ':' + meta.v + ':' + i);
+    const parts = cache.getAll(keys);
+    let json = '';
+    for (let i = 0; i < keys.length; i++) {
+      if (parts[keys[i]] === undefined || parts[keys[i]] === null) return null;
+      json += parts[keys[i]];
+    }
+    try { return JSON.parse(json); } catch (e) { return null; }
   }
 
   cachePut_(records) {
     try {
-      CacheService.getScriptCache().put(this.cacheKey_(), JSON.stringify(records), CACHE_TTL_SECONDS_);
+      const cache = CacheService.getScriptCache();
+      const json = JSON.stringify(records);
+      const key = this.cacheKey_();
+      if (json.length <= CACHE_CHUNK_CHARS_) { cache.put(key, json, CACHE_TTL_SECONDS_); return; }
+      const n = Math.ceil(json.length / CACHE_CHUNK_CHARS_);
+      if (n > CACHE_MAX_CHUNKS_) return;
+      const v = Utilities.getUuid().slice(0, 8);
+      const parts = {};
+      for (let i = 0; i < n; i++) parts[key + ':' + v + ':' + i] = json.slice(i * CACHE_CHUNK_CHARS_, (i + 1) * CACHE_CHUNK_CHARS_);
+      cache.putAll(parts, CACHE_TTL_SECONDS_);
+      cache.put(key, JSON.stringify({ v, n }), CACHE_TTL_SECONDS_);
     } catch (e) {
-      // CacheService 單值上限 100KB，超過就只用請求內記憶體；快取失敗不應讓讀取失敗。
+      // 快取失敗不應讓讀取失敗，只是下次再讀試算表。
       console.warn('cache skipped for ' + this.tableName + ': ' + e.message);
     }
   }
@@ -368,4 +484,11 @@ function deserializeValue_(type, value) {
     default:
       return String(value);
   }
+}
+
+/** 試算表日期序號（1899-12-30 起算、試算表時區的當地時間）轉成 Date。 */
+function serialToDate_(serial) {
+  const utc = new Date(Math.round((serial - 25569) * 86400000));
+  const wall = Utilities.formatDate(utc, 'UTC', 'yyyy-MM-dd HH:mm:ss');
+  return Utilities.parseDate(wall, Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm:ss');
 }

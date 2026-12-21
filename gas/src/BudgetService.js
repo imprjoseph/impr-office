@@ -369,7 +369,7 @@ function budgetRoutes_() {
       }
       return repo_('budget_lines').findWhere(l => l.project_id === id).map(l => ({ id: l.id, category: l.category, item: l.item }));
     } },
-    'budget.get': { roles: INTERNAL_ROLES_, handler: (p, ctx) => {
+    'budget.get': { roles: INTERNAL_ROLES_, prefetch: ['projects', 'budget_lines', 'project_changes', 'expense_claims', 'attendance', 'dispatch_assignments'], handler: (p, ctx) => {
       const id = requireString_(p, 'project_id');
       const project = repo_('projects').findById(id);
       if (!project || !ProjectService.canSeeFinance(ctx, project)) throw new AppError(ERROR_CODES.FORBIDDEN, '只有專案 PM 或財務角色可以看預算');

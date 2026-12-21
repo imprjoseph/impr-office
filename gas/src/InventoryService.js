@@ -37,8 +37,7 @@ function mapInventoryCategory_(v) {
 
 /** 只跑一次：設定裡的中項清單與資材的中項，簡稱換回舊系統的名稱（重複的合併，管理者自己加的不動）。 */
 function ensureInventoryCategoryNames_() {
-  const props = PropertiesService.getScriptProperties();
-  if (props.getProperty('INVENTORY_CATEGORY_NAMES') === INVENTORY_CATEGORY_NAMES_VERSION_) return;
+  if (prop_('INVENTORY_CATEGORY_NAMES') === INVENTORY_CATEGORY_NAMES_VERSION_) return;
   withScriptLock_(() => {
     const row = repo_('settings').findAll().find(s => s.key === 'inventory_categories');
     if (row && row.value) {
@@ -54,7 +53,7 @@ function ensureInventoryCategoryNames_() {
     });
     if (Object.keys(patches).length) repo_('inventory').updateMany(patches, 'system');
   });
-  props.setProperty('INVENTORY_CATEGORY_NAMES', INVENTORY_CATEGORY_NAMES_VERSION_);
+  setProp_('INVENTORY_CATEGORY_NAMES', INVENTORY_CATEGORY_NAMES_VERSION_);
 }
 
 const INVENTORY_FIELDS_ = ['code', 'name', 'kind', 'track_mode', 'category', 'spec', 'quantity', 'unit', 'safety_stock', 'location',
@@ -590,7 +589,7 @@ function inventoryRoutes_() {
   const idArgs = p => [requireString_(p, 'id'), requireString_(p, 'expectedUpdatedAt')];
   return {
     'inventory.options': { roles: r, handler: () => InventoryService.options() },
-    'inventory.withStock': { roles: r, handler: () => InventoryService.list() },
+    'inventory.withStock': { roles: r, prefetch: ['inventory', 'inventory_units', 'loans', 'maintenance_logs'], handler: () => InventoryService.list() },
     'inventory.create': { roles: r, handler: (p, ctx) => InventoryService.create(pickAllowed_(p.record || {}, INVENTORY_FIELDS_, '資材'), ctx) },
     'inventory.createMany': { roles: r, handler: (p, ctx) => InventoryService.createMany(
       (Array.isArray(p.records) ? p.records : []).map(x => pickAllowed_(x, INVENTORY_FIELDS_, '資材')), ctx) },
@@ -615,7 +614,7 @@ function inventoryRoutes_() {
       return InventoryService.updateUnit(a.id, a.expected, a.patch, ctx);
     } },
     'inventory.deleteUnit': { roles: r, handler: (p, ctx) => InventoryService.deleteUnit(...idArgs(p), ctx) },
-    'loan.list': { roles: r, handler: () => InventoryService.loans() },
+    'loan.list': { roles: r, prefetch: ['inventory', 'inventory_units', 'loans'], handler: () => InventoryService.loans() },
     'loan.borrowMany': { roles: r, handler: (p, ctx) => InventoryService.borrowMany(
       pickAllowed_(p.header || {}, ['borrower_account', 'project_id', 'loan_date', 'due_date', 'note'], '借用'),
       (Array.isArray(p.lines) ? p.lines : []).map(l => pickAllowed_(l, ['inventory_id', 'quantity', 'unit_ids', 'note'], '借用明細')), ctx) },

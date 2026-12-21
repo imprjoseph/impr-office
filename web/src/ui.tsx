@@ -16,6 +16,15 @@ export const todayIso = () => new Date(Date.now() + 8 * 3600e3).toISOString().sl
 // 同一次開啟網頁內，各列表最後一次載入的結果：回到看過的頁面先顯示上次的資料，背景再更新，不用從空白等起。
 // 只放在記憶體（關掉分頁就清掉），帳密不暫存。
 const loadMemo = new Map<string, unknown>();
+// 剛從 session.boot 拿到的資料：畫面第一次載入時直接用，不再打一次 API
+const freshUntil = new Map<string, number>();
+
+/** 把已經拿到的資料先放進暫存，對應頁面第一次載入時就不必再呼叫。 */
+export function primeLoad(action: string, payload: Record<string, unknown> | undefined, data: unknown) {
+  const memoKey = action + "|" + JSON.stringify(payload || {});
+  loadMemo.set(memoKey, data);
+  freshUntil.set(memoKey, Date.now() + 10000);
+}
 const NO_MEMO = /^credential\./;
 
 export function useLoad<T>(action: string | null, payload?: Record<string, unknown>, deps: unknown[] = []) {
@@ -40,7 +49,11 @@ export function useLoad<T>(action: string | null, payload?: Record<string, unkno
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [action, key, ...deps]);
-  useEffect(() => { reload(); }, [reload]);
+  // 第一次載入：剛從 session.boot 拿到的就直接用（存檔後呼叫 reload 一定重抓）
+  useEffect(() => {
+    if (action && (freshUntil.get(memoKey) || 0) > Date.now() && loadMemo.has(memoKey)) { setData(loadMemo.get(memoKey) as T); return; }
+    reload();
+  }, [reload]); // eslint-disable-line react-hooks/exhaustive-deps
   /** 只改畫面上的資料（連同暫存），不連後端：存檔時先顯示、不必等重新載入。 */
   const mutate = useCallback((fn: (d: T) => T) => {
     setData(d => {
@@ -140,7 +153,7 @@ export function SavingBadge({ pending }: { pending: number }) {
 }
 
 /** 登出或換帳號時清掉暫存，下一個人不會看到上一個人的資料。 */
-export function clearLoadMemo() { loadMemo.clear(); }
+export function clearLoadMemo() { loadMemo.clear(); freshUntil.clear(); }
 
 // ---------- 登入者與選單資料 ----------
 interface Lookups {
@@ -157,22 +170,24 @@ interface Lookups {
 const LookupContext = createContext<Lookups | null>(null);
 export const useLookups = () => useContext(LookupContext)!;
 
-export function LookupProvider({ me, children }: { me: Me; children: ReactNode }) {
+export function LookupProvider({ me, initial, children }: { me: Me; initial?: Record<string, any[]> | null; children: ReactNode }) {
   const internal = me.role !== "dispatch";
-  const [state, setState] = useState({ people: [] as any[], projects: [] as any[], clients: [] as any[], suppliers: [] as any[] });
+  const [state, setState] = useState(() => ({ people: [] as any[], projects: [] as any[], clients: [] as any[], suppliers: [] as any[], ...(initial || {}) }));
+  // 主管與管理者每次開啟系統，在背景從帳號中心同步一次人員（不擋畫面）；同步完再更新人員名單。
+  useEffect(() => {
+    if (!internal || !["admin", "manager"].includes(me.role) || sessionStorage.getItem("impr_people_synced")) return;
+    sessionStorage.setItem("impr_people_synced", "1");
+    call("people.sync").then(() => call<any[]>("people.list")).then(people => setState(st => ({ ...st, people })))
+      .catch(() => sessionStorage.removeItem("impr_people_synced"));
+  }, [internal, me.role]);
   const refresh = useCallback(async (which = ["people", "projects", "clients", "suppliers"]) => {
     if (!internal) return;
-    // 主管與管理者每次開啟系統，在背景從帳號中心同步一次人員（不擋畫面）；同步完再更新人員名單。
-    if (which.includes("people") && ["admin", "manager"].includes(me.role) && !sessionStorage.getItem("impr_people_synced")) {
-      sessionStorage.setItem("impr_people_synced", "1");
-      call("people.sync").then(() => call<any[]>("people.list")).then(people => setState(st => ({ ...st, people })))
-        .catch(() => sessionStorage.removeItem("impr_people_synced"));
-    }
     const actions: Record<string, string> = { people: "people.list", projects: "project.list", clients: "client.list", suppliers: "supplier.list" };
     const results = await Promise.all(which.map(w => call<any[]>(actions[w]).catch(() => [])));
     setState(s => Object.assign({}, s, Object.fromEntries(which.map((w, i) => [w, results[i]]))));
   }, [internal, me.role]);
-  useEffect(() => { refresh(); }, [refresh]);
+  // session.boot 已經帶來就不再各打一次
+  useEffect(() => { if (!initial) refresh(); }, [refresh]); // eslint-disable-line react-hooks/exhaustive-deps
   const value = useMemo<Lookups>(() => ({
     me, ...state, refresh,
     nameOf: a => (a ? (state.people.find(p => p.account === a)?.name || a) : "—"),

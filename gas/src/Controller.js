@@ -12,6 +12,8 @@ function doGet() {
 }
 
 function doPost(e) {
+  const started = Date.now();
+  resetRequestState_();
   try {
     let body;
     try {
@@ -19,9 +21,11 @@ function doPost(e) {
     } catch (err) {
       throw new AppError(ERROR_CODES.VALIDATION, '請求格式錯誤');
     }
-    return jsonOutput_({ ok: true, data: dispatchAction_(body.action, body.token, body.payload) });
+    const data = dispatchAction_(body.action, body.token, body.payload);
+    // ms：伺服器處理時間，方便從瀏覽器開發者工具看哪個操作慢（不含任何資料）
+    return jsonOutput_({ ok: true, data, ms: Date.now() - started });
   } catch (err) {
-    return jsonOutput_(errorBody_(err));
+    return jsonOutput_(Object.assign(errorBody_(err), { ms: Date.now() - started }));
   }
 }
 
@@ -35,6 +39,8 @@ function dispatchAction_(action, token, payload) {
   // 每條路由都要宣告 roles；沒宣告視為設定錯誤而不是預設開放，避免新路由忘了設權限就對所有人開放。
   if (!route.roles || !route.roles.length) throw new AppError(ERROR_CODES.FORBIDDEN, '操作未設定權限：' + action);
   requireRole_(ctx, route.roles);
+  // 要讀很多張表的頁面，先一次讀回來（見 prefetch_）
+  if (route.prefetch) prefetch_(typeof route.prefetch === 'function' ? route.prefetch(ctx) : route.prefetch);
   return route.handler(normalizeInput_(payload || {}), ctx);
 }
 
@@ -64,7 +70,25 @@ function allRoutes_() {
 function sessionRoutes_() {
   return {
     'session.me': { roles: ALL_ROLES_, handler: (p, ctx) => ctx },
+    // 開網站時一次拿齊：登入者、選單用的人員／專案／客戶／供應商，在首頁時連工作台一起。
+    // 以前是 6 個請求（每個都要驗證、開試算表），現在 1 個；每一塊仍照各自路由的權限。
+    'session.boot': { roles: ALL_ROLES_, handler: (p, ctx) => bootFor_(ctx, !!p.dashboard) },
   };
+}
+
+const BOOT_LOOKUPS_ = { people: 'people.list', projects: 'project.list', clients: 'client.list', suppliers: 'supplier.list' };
+
+function bootFor_(ctx, withDashboard) {
+  const routes = allRoutes_();
+  const allowed = action => routes[action] && hasRole_(ctx, routes[action].roles);
+  const out = { me: ctx, lookups: null, dashboard: null };
+  if (!hasRole_(ctx, INTERNAL_ROLES_)) return out;
+  const dash = withDashboard && allowed('dashboard.me');
+  prefetch_(['people', 'projects', 'project_tasks', 'budget_lines', 'clients', 'suppliers'].concat(dash ? dashboardTables_(ctx) : []));
+  out.lookups = {};
+  Object.keys(BOOT_LOOKUPS_).forEach(k => { out.lookups[k] = allowed(BOOT_LOOKUPS_[k]) ? routes[BOOT_LOOKUPS_[k]].handler({}, ctx) : []; });
+  if (dash) out.dashboard = routes['dashboard.me'].handler({}, ctx);
+  return out;
 }
 
 function errorBody_(e) {

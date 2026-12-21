@@ -48,10 +48,11 @@ module.exports = (test, { assert }) => {
     assert.throws(() => call('pt1', 'attendance.punch', { punch: 'IN' }), e => e.code === 'FORBIDDEN_ERROR');
     assert.throws(() => call('hazel', 'dispatch.punch', { punch: 'IN' }), e => e.code === 'FORBIDDEN_ERROR');
   });
-  test('[派遣] 權限邊界：派遣人員只能用 session.me 與 dispatch.*，其他每條路由都擋', ({ app, call }) => {
+  test('[派遣] 權限邊界：派遣人員只能用 session.me／boot 與 dispatch.*，其他每條路由都擋', ({ app, call }) => {
     const routes = app.allRoutes_();
     const open = Object.keys(routes).filter(k => routes[k].roles.indexOf('dispatch') !== -1).sort();
-    assert.deepStrictEqual(open.filter(k => k !== 'session.me' && k.indexOf('dispatch.') !== 0), []);
+    // session.boot 給派遣人員時只回自己的身分（見 t-05）
+    assert.deepStrictEqual(open.filter(k => k !== 'session.me' && k !== 'session.boot' && k.indexOf('dispatch.') !== 0), []);
     // 實際呼叫幾個內部功能都被擋
     ['dashboard.me', 'attendance.mine', 'attendance.options', 'holiday.list', 'project.list', 'client.list', 'people.list',
       'inventory.withStock', 'partTimer.list', 'media.list', 'ai.forms', 'publicTender.list'].forEach(action => {

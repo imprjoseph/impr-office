@@ -44,7 +44,7 @@ function setupDatabase() {
     seedHolidays_();
     return r;
   });
-  props.setProperty('SCHEMA_SIGNATURE', schemaSignature_());
+  setProp_('SCHEMA_SIGNATURE', schemaSignature_());
   console.log('資料庫：https://docs.google.com/spreadsheets/d/' + props.getProperty('SHEET_ID') + '/edit');
   return report;
 }
@@ -67,19 +67,20 @@ function schemaSignature_() {
  */
 /** 基本事項與各類型參考工作項目：版本變了才補（只補缺的），之後以主管在工作範本增修的為準。 */
 function ensureTemplateSeed_() {
-  const props = PropertiesService.getScriptProperties();
-  if (props.getProperty('TEMPLATE_SEED_VERSION') === TEMPLATE_SEED_VERSION_) return;
+  if (prop_('TEMPLATE_SEED_VERSION') === TEMPLATE_SEED_VERSION_) return;
   withScriptLock_(() => { retireOldTemplates_(); seedTypeTemplates_('system'); });
-  props.setProperty('TEMPLATE_SEED_VERSION', TEMPLATE_SEED_VERSION_);
+  setProp_('TEMPLATE_SEED_VERSION', TEMPLATE_SEED_VERSION_);
 }
 
+// 簽章只跟程式有關，算一次就好（每個請求都要比對）。
+let schemaSignatureMemo_ = null;
+
 function ensureSchema_() {
-  const props = PropertiesService.getScriptProperties();
-  const signature = schemaSignature_();
-  if (props.getProperty('SCHEMA_SIGNATURE') === signature) { ensureTemplateSeed_(); ensureInventoryCategoryNames_(); return false; }
+  const signature = schemaSignatureMemo_ || (schemaSignatureMemo_ = schemaSignature_());
+  if (prop_('SCHEMA_SIGNATURE') === signature) { ensureTemplateSeed_(); ensureInventoryCategoryNames_(); return false; }
   // 升級時補欄位，也補新加入的設定值（只補沒有的，不動管理者改過的）
   withScriptLock_(() => { setupSheets(); seedSettings_(); });
-  props.setProperty('SCHEMA_SIGNATURE', signature);
+  setProp_('SCHEMA_SIGNATURE', signature);
   ensureInventoryCategoryNames_();
   return true;
 }

@@ -6,10 +6,32 @@
  */
 
 let spreadsheet_ = null;
+let props_ = null;
+
+/**
+ * 指令碼屬性一次讀完放在記憶體：每次請求都要查 SHEET_ID 與三個版本號，
+ * 逐一 getProperty 每個都是一次遠端往返；getProperties 一次就好。
+ */
+function prop_(key) {
+  if (!props_) props_ = PropertiesService.getScriptProperties().getProperties();
+  return Object.prototype.hasOwnProperty.call(props_, key) ? props_[key] : null;
+}
+
+function setProp_(key, value) {
+  PropertiesService.getScriptProperties().setProperty(key, value);
+  if (props_) props_[key] = String(value);
+}
+
+/** 每個請求開始時清掉上一個請求留下的狀態（GAS 每次執行本來就是新環境；本機測試共用同一個環境）。 */
+function resetRequestState_() {
+  props_ = null;
+  spreadsheet_ = null;
+  resetRepositories_();
+}
 
 function getSpreadsheet_() {
   if (spreadsheet_) return spreadsheet_;
-  const id = PropertiesService.getScriptProperties().getProperty('SHEET_ID');
+  const id = prop_('SHEET_ID');
   if (!id) throw new AppError(ERROR_CODES.SCHEMA, '尚未設定資料庫，請在 Apps Script 編輯器執行 setupDatabase()');
   try {
     spreadsheet_ = SpreadsheetApp.openById(id);

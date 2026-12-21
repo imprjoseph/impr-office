@@ -29,6 +29,7 @@ function withScriptLock_(fn) {
     throw new AppError(ERROR_CODES.LOCK, '系統忙碌中，請稍後再試');
   }
   lockDepth_ = 1;
+  forgetReads_();
   try {
     return fn();
   } finally {

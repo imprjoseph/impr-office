@@ -2,31 +2,39 @@
  * 外框：左側選單（依角色顯示）、頁首、hash 路由（#/projects/xxx）。
  * 用 hash 路由是因為 GitHub Pages 沒有伺服器端改寫，重新整理子頁面才不會 404。
  */
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { BarChart3, Briefcase, Calculator, Building2, CalendarClock, ClipboardList, FileText, Gavel, Home, KeyRound, Landmark, Newspaper, UserRoundSearch, LogOut, Menu, Package,
   Receipt, Settings, Sparkles, Truck, Users, UserRoundCog, X, MessagesSquare } from "lucide-react";
-import MeetingsPage from "./pages/Meetings";
 import { call, hasValidToken, LOGIN_EVENT, logout, Me } from "./api";
 import { Login, PasswordModal } from "./pages/Login";
-import { clearLoadMemo, LookupProvider, ToastProvider, useLookups } from "./ui";
+import { clearLoadMemo, Loading, LookupProvider, primeLoad, ToastProvider, useLookups } from "./ui";
 import Dashboard from "./pages/Dashboard";
-import { ProjectDetail, ProjectList } from "./pages/Projects";
-import { SurveyLink } from "./pages/SurveyLink";
-import Tenders from "./pages/Tenders";
-import PublicTenders from "./pages/PublicTenders";
-import Media from "./pages/Media";
-import PriceRefs from "./pages/PriceRefs";
-import PartTimers from "./pages/PartTimers";
-import { Clients, Suppliers } from "./pages/Partners";
-import People from "./pages/People";
-import Expenses from "./pages/Expenses";
-import Attendance from "./pages/Attendance";
-import { Dispatch, DispatchMe } from "./pages/Dispatch";
-import Timesheet from "./pages/Timesheet";
-import Resources from "./pages/Resources";
-import Ai from "./pages/Ai";
-import Admin from "./pages/Admin";
-import Reports from "./pages/Reports";
+
+// 首頁以外的頁面用到才下載：第一次開網站要下載的程式小很多，手機上差最多。
+const projects = () => import("./pages/Projects");
+const ProjectList = lazy(() => projects().then(m => ({ default: m.ProjectList })));
+const ProjectDetail = lazy(() => projects().then(m => ({ default: m.ProjectDetail })));
+const SurveyLink = lazy(() => import("./pages/SurveyLink").then(m => ({ default: m.SurveyLink })));
+const MeetingsPage = lazy(() => import("./pages/Meetings"));
+const Tenders = lazy(() => import("./pages/Tenders"));
+const PublicTenders = lazy(() => import("./pages/PublicTenders"));
+const Media = lazy(() => import("./pages/Media"));
+const PriceRefs = lazy(() => import("./pages/PriceRefs"));
+const PartTimers = lazy(() => import("./pages/PartTimers"));
+const Clients = lazy(() => import("./pages/Partners").then(m => ({ default: m.Clients })));
+const Suppliers = lazy(() => import("./pages/Partners").then(m => ({ default: m.Suppliers })));
+const People = lazy(() => import("./pages/People"));
+const Expenses = lazy(() => import("./pages/Expenses"));
+const Attendance = lazy(() => import("./pages/Attendance"));
+const Dispatch = lazy(() => import("./pages/Dispatch").then(m => ({ default: m.Dispatch })));
+const DispatchMe = lazy(() => import("./pages/Dispatch").then(m => ({ default: m.DispatchMe })));
+const Timesheet = lazy(() => import("./pages/Timesheet"));
+const Resources = lazy(() => import("./pages/Resources"));
+const Ai = lazy(() => import("./pages/Ai"));
+const Admin = lazy(() => import("./pages/Admin"));
+const Reports = lazy(() => import("./pages/Reports"));
+
+interface Boot { me: Me; lookups: Record<string, any[]> | null; dashboard: unknown }
 
 interface NavItem { path: string; label: string; icon: any; roles?: string[] }
 const INTERNAL = ["admin", "manager", "accountant", "staff"];
@@ -148,7 +156,7 @@ function Shell() {
           <span className="who">{me.name}<small>{ROLE_LABEL[me.role]}</small></span>
           <button className="icon-btn" onClick={() => setPwd(true)} aria-label="變更密碼" title="變更密碼"><KeyRound size={18} aria-hidden /></button>
         </header>
-        <main>{page}</main>
+        <main><Suspense fallback={<Loading loading />}>{page}</Suspense></main>
       </div>
       {pwd && <PasswordModal onClose={() => setPwd(false)} />}
     </div>
@@ -160,6 +168,7 @@ export const ROLE_LABEL: Record<string, string> = { admin: "管理者", manager:
 export default function App() {
   const [needLogin, setNeedLogin] = useState(!hasValidToken());
   const [me, setMe] = useState<Me | null>(null);
+  const [lookups, setLookups] = useState<Record<string, any[]> | null>(null);
   const [error, setError] = useState("");
   // 任何 API 回「登入失效」或按登出，都會送出 LOGIN_EVENT，外框就換成登入畫面。
   useEffect(() => {
@@ -169,7 +178,16 @@ export default function App() {
   }, []);
   useEffect(() => {
     if (needLogin) return;
-    call<Me>("session.me").then(setMe).catch(e => { if (e.code !== "TOKEN") setError(e.message); });
+    // 一個請求拿齊登入者、選單資料；在首頁就連工作台一起（以前要 6 個請求）
+    const home = !location.hash.replace(/^#\/?/, "");
+    call<Boot>("session.boot", { dashboard: home }).then(b => {
+      if (b.dashboard) primeLoad("dashboard.me", undefined, b.dashboard);
+      setLookups(b.lookups);
+      setMe(b.me);
+      // 畫面出來後，趁空檔先下載最常用的專案頁
+      const idle = (window as any).requestIdleCallback || ((f: () => void) => setTimeout(f, 1500));
+      if (b.me.role !== "dispatch") idle(() => { projects(); });
+    }).catch(e => { if (e.code !== "TOKEN") setError(e.message); });
   }, [needLogin]);
   if (needLogin) return <Login onDone={() => setNeedLogin(false)} />;
   if (error) return (
@@ -180,7 +198,7 @@ export default function App() {
   if (!me) return <div className="boot"><p className="muted">載入中…</p></div>;
   return (
     <ToastProvider>
-      <LookupProvider me={me}><Shell /></LookupProvider>
+      <LookupProvider me={me} initial={lookups}><Shell /></LookupProvider>
     </ToastProvider>
   );
 }

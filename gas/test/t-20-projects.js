@@ -148,8 +148,9 @@ module.exports = (test, { assert }) => {
   test('[專案] 範本適用類型更新：系統建立沒人改過的跟著加園遊會；主管改過的不動', ({ app, call }) => {
     const seed = () => app.withScriptLock_(() => app.seedTypeTemplates_('system'));
     seed();
+    // 每次都拿當下的 repo：API 呼叫會開新的請求環境
+    const find = title => app.repo_('task_templates').findAll().find(t => t.title === title);
     const repo = app.repo_('task_templates');
-    const find = title => repo.findAll().find(t => t.title === title);
     // 模擬上一版：適用類型還沒有園遊會
     const old = find('完成第一次場勘');
     app.withScriptLock_(() => repo.writeSnapshot(repo.readForWrite(old.id), { project_types: '論壇、研討會' }, 'system'));

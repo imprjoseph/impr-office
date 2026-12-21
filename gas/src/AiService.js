@@ -142,7 +142,7 @@ const AiService = {
     // 附 PDF（例如需求書）只有 Claude 讀得懂；設成 DeepSeek 時仍用 Claude 讀檔
     if (aiTextProvider_() === 'deepseek' && !o0.document) return callDeepSeek_(model === CLAUDE_SUMMARY_MODEL_, system, prompt, maxTokens, kind, projectId, ctx, opts);
     const o = opts || {};
-    const key = PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY');
+    const key = prop_('ANTHROPIC_API_KEY');
     if (!key) throw new AppError(ERROR_CODES.VALIDATION, '尚未設定 Claude API 金鑰，請管理者在 Apps Script 的指令碼屬性加上 ANTHROPIC_API_KEY');
     assertAiQuota_();
     const body = {
@@ -254,7 +254,7 @@ function saveAsGoogleDoc_(title, markdown) {
  * GPT 生圖只支援橫、方、直三種尺寸，依前端選的比例挑最接近的一種。
  */
 function generateImage_(prompt, size, ctx, projectId) {
-  const key = PropertiesService.getScriptProperties().getProperty('OPENAI_API_KEY');
+  const key = prop_('OPENAI_API_KEY');
   if (!key) throw new AppError(ERROR_CODES.VALIDATION, '尚未設定 OpenAI API 金鑰，請管理者在指令碼屬性加上 OPENAI_API_KEY');
   assertAiQuota_();
   const model = setting_('openai_image_model');
@@ -297,10 +297,9 @@ const DEEPSEEK_URL_ = 'https://api.deepseek.com/chat/completions';
  * 選 DeepSeek 但只設了 Claude 金鑰（或反過來）時，自動改用有金鑰的那家，不讓功能整個停掉。
  */
 function aiTextProvider_() {
-  const props = PropertiesService.getScriptProperties();
   const want = String(setting_('ai_text_provider') || 'deepseek').trim().toLowerCase();
-  const hasDs = !!props.getProperty('DEEPSEEK_API_KEY');
-  const hasClaude = !!props.getProperty('ANTHROPIC_API_KEY');
+  const hasDs = !!prop_('DEEPSEEK_API_KEY');
+  const hasClaude = !!prop_('ANTHROPIC_API_KEY');
   if (want === 'claude') return hasClaude || !hasDs ? 'claude' : 'deepseek';
   return hasDs || !hasClaude ? 'deepseek' : 'claude';
 }
@@ -312,7 +311,7 @@ function aiTextProvider_() {
  */
 function callDeepSeek_(fast, system, prompt, maxTokens, kind, projectId, ctx, opts) {
   const o = opts || {};
-  const key = PropertiesService.getScriptProperties().getProperty('DEEPSEEK_API_KEY');
+  const key = prop_('DEEPSEEK_API_KEY');
   if (!key) throw new AppError(ERROR_CODES.VALIDATION, '尚未設定 DeepSeek API 金鑰，請管理者在 Apps Script 的指令碼屬性加上 DEEPSEEK_API_KEY');
   assertAiQuota_();
   const model = String(setting_(fast ? 'deepseek_fast_model' : 'deepseek_model') || (fast ? 'deepseek-flash' : 'deepseek-v4-pro')).trim();

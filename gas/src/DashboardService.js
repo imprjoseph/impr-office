@@ -41,11 +41,18 @@ const DashboardService = {
   },
 };
 
+/** 首頁會讀到的表；審核、財務區塊的表只有看得到的人才讀。 */
+function dashboardTables_(ctx) {
+  const t = ['projects', 'people', 'project_tasks', 'budget_lines', 'tenders', 'site_surveys', 'expense_claims', 'inventory', 'inventory_units', 'loans'];
+  if (hasRole_(ctx, [ROLES.ADMIN, ROLES.MANAGER])) t.push('attendance', 'leaves', 'overtime', 'corrections');
+  return t;
+}
+
 const SETTING_FIELDS_ = ['value'];
 
 function dashboardRoutes_() {
   return {
-    'dashboard.me': { roles: INTERNAL_ROLES_, handler: (p, ctx) => DashboardService.forMe(ctx) },
+    'dashboard.me': { roles: INTERNAL_ROLES_, prefetch: dashboardTables_, handler: (p, ctx) => DashboardService.forMe(ctx) },
   };
 }
 
