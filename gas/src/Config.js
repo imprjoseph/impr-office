@@ -45,8 +45,8 @@ function getSpreadsheet_() {
 const AUTH_SERVICE_URL_ = 'https://script.google.com/macros/s/AKfycbzBEXIU7diy0fdpz4p-N-pKCDem4xL5BnNSptSzRLYi8Hd3ccvLcLAPTY-K2WrLDclYZQ/exec';
 // 帳號中心 accounts 表上本系統的角色欄名。
 const SSO_SYSTEM_ID_ = 'office';
-// 帳號中心驗證結果暫存秒數：每個操作都回頭問帳號中心會多 1 秒以上；停用帳號最晚 5 分鐘後失效。
-const SSO_CACHE_SECONDS_ = 300;
+// 帳號中心驗證結果暫存秒數：每次問帳號中心約 2.4 秒。停用帳號、改角色最晚 10 分鐘後生效（2026-12 決定由 5 分鐘改為 10 分鐘）。
+const SSO_CACHE_SECONDS_ = 600;
 
 const ROLES = {
   ADMIN: 'admin',
