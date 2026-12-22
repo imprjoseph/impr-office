@@ -18,7 +18,7 @@ function srcFiles() {
 
 // 測試用帳號：token 就是帳號名稱，帳號中心的 verify 回應由這裡決定。
 const USERS = {
-  boss: { user: { account: 'boss', name: '老闆', email: 'boss@impr.com.tw', dept: '管理', manager: '', type: '正職' }, role: 'admin' },
+  boss: { user: { account: 'boss', name: '老闆', email: 'boss@impr.com.tw', dept: '管理', manager: '', type: '正職', admin: true }, role: 'admin' },
   hazel: { user: { account: 'hazel', name: 'Hazel', email: 'hazel@impr.com.tw', dept: '專案', manager: 'mgr', type: '正職' }, role: 'staff' },
   amy: { user: { account: 'amy', name: 'Amy', email: 'amy@impr.com.tw', dept: '專案', manager: 'mgr', type: '正職' }, role: 'staff' },
   mgr: { user: { account: 'mgr', name: '主管', email: 'mgr@impr.com.tw', dept: '專案', manager: 'boss', type: '正職' }, role: 'manager' },
@@ -47,7 +47,20 @@ function load() {
     if (body.action === 'directory') {
       return { ok: true, data: { system: 'office', users: Object.values(users).map(u => Object.assign({ role: u.role }, u.user)) } };
     }
-    return { ok: false, error: { code: 'VALIDATION', message: 'unsupported' } };
+    // 原帳號中心的管理功能（只做測試需要的部分）
+    const no = (code, message) => ({ ok: false, error: { code, message } });
+    if (/^(admin|merge)\./.test(body.action) && !(users[body.token] && users[body.token].user.admin)) return no('FORBIDDEN', '只有帳號管理員可以管理帳號');
+    if (body.action === 'admin.save') {
+      const a = body.account;
+      if (users[a.account]) return no('VALIDATION', '帳號「' + a.account + '」已經存在');
+      if (String(body.password).length < 6) return no('VALIDATION', '密碼至少 6 個字元');
+      users[a.account] = { user: { account: a.account, name: a.name, email: a.email || '', dept: a.dept || '', manager: a.manager || '', type: a.type }, role: a.roles.office };
+      return { ok: true, data: { account: a.account } };
+    }
+    if (body.action === 'admin.resetPassword') return users[body.account] ? { ok: true, data: { account: body.account } } : no('NOT_FOUND', '找不到帳號');
+    if (body.action === 'merge.info') return { ok: true, data: { sheetId: 'ACCOUNTS', sheetName: 'accounts' } };
+    if (body.action === 'merge.enable') { env.forwarded = true; return { ok: true, data: { forwarding: true } }; }
+    return no('VALIDATION', '不支援的動作');
   };
   const quietConsole = { log() {}, warn: console.warn, error: console.error };
   const context = vm.createContext(Object.assign({}, env.globals, { console: quietConsole }));

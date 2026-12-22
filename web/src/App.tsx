@@ -5,7 +5,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { BarChart3, Briefcase, Calculator, Building2, CalendarClock, ClipboardList, FileText, Gavel, Home, KeyRound, Landmark, Newspaper, UserRoundSearch, LogOut, Menu, Package,
   Receipt, Settings, Sparkles, Truck, Users, UserRoundCog, X, MessagesSquare } from "lucide-react";
-import { call, hasValidToken, LOGIN_EVENT, logout, Me } from "./api";
+import { call, hasValidToken, LOGIN_EVENT, logout, Me, setLocalAuth } from "./api";
 import { Login, PasswordModal } from "./pages/Login";
 import { lookupIp, recentIp } from "./ip";
 import { clearLoadMemo, Loading, LookupProvider, preload, primeLoad, restoreSnapshot, waitForBoot, ToastProvider, useLookups } from "./ui";
@@ -200,6 +200,7 @@ export default function App() {
     // 先顯示上次畫面的那幾頁，等這個請求回來直接換成最新的，不各自再打一次
     waitForBoot(boot, [home ? "dashboard.me|{}" : "", "project.list|{}", page ? page.action + "|" + JSON.stringify(page.payload) : ""]);
     boot.then(b => {
+      setLocalAuth(!!(b as any).accountsLocal);
       if (b.dashboard) primeLoad("dashboard.me", undefined, b.dashboard);
       if (b.lookups?.projects) primeLoad("project.list", undefined, b.lookups.projects);
       Object.entries(b.options || {}).forEach(([a, d]) => primeLoad(a, undefined, d));

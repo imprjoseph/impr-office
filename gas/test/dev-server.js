@@ -97,6 +97,9 @@ env.aiHandler = (body, url) => {
     : '# 示範初稿\n\n本機預覽不連真的 AI，這是示範文字。\n\n' + body.messages[0].content;
   return { type: 'message', stop_reason: 'end_turn', content: [{ type: 'text', text }], usage: { input_tokens: 100, output_tokens: 50 } };
 };
+{ const acc = env.addSpreadsheet('ACCOUNTS').insertSheet('accounts');
+  const head = ['account', 'password', 'name', 'email', 'dept', 'manager', 'type', 'active', 'admin', 'note', 'activity-tracker', 'impr-attendance', 'PT-member', 'project-pulse-impr', 'custormers-and-suppliers', 'resource', 'speaker-platform', 'ai-design', 'tender', 'office'];
+  acc.data = [head].concat(Object.values(env.USERS).map(u => head.map(h => (h === 'password' ? 'demo' : h === 'active' ? true : h === 'admin' ? !!u.user.admin : h === 'office' ? (u.user.type === '派遣' ? 'dispatch' : u.role) : u.user[h] || '')))); }
 console.log('示範資料已建立');
 
 const DEMO_ACCOUNTS = ['boss', 'hazel', 'amy', 'mgr', 'acc', 'pt1'];
@@ -123,6 +126,11 @@ http.createServer((req, res) => {
   req.on('end', () => {
     // /auth 模擬帳號中心：示範帳號（boss、hazel、amy、mgr、acc、pt1）密碼都是 demo。
     if (req.url.startsWith('/auth')) {
+      // 合併後，原帳號中心只轉送（和 total-system/auth-service/src/Forward.js 一樣）
+      if (env.forwarded) {
+        res.writeHead(200, Object.assign({ 'Content-Type': 'application/json; charset=utf-8' }, cors));
+        return res.end(app.doPost({ postData: { contents: JSON.stringify({ action: 'auth', auth: JSON.parse(body || '{}'), proxied: true }) } }).text);
+      }
       res.writeHead(200, Object.assign({ 'Content-Type': 'application/json; charset=utf-8' }, cors));
       return res.end(JSON.stringify(fakeAuth_(JSON.parse(body || '{}'))));
     }

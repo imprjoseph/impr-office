@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { call } from "../api";
+import { call, logout } from "../api";
 import { CrudPage, Loading, Page, Table, Tabs, useAction, useLoad } from "../ui";
 import { PROJECT_TYPES } from "./Projects";
 
@@ -7,7 +7,7 @@ export default function Admin() {
   const [tab, setTab] = useState("settings");
   return (
     <>
-      <Tabs tabs={[["settings", "設定值"], ["migrate", "搬舊資料"], ["templates", "工作範本"], ["holidays", "假日"], ["devices", "打卡設備"], ["audit", "稽核紀錄"], ["ai", "AI 用量"]]} value={tab} onChange={setTab} />
+      <Tabs tabs={[["settings", "設定值"], ["migrate", "搬舊資料"], ["templates", "工作範本"], ["holidays", "假日"], ["devices", "打卡設備"], ["accounts", "帳號資料"], ["audit", "稽核紀錄"], ["ai", "AI 用量"]]} value={tab} onChange={setTab} />
       {tab === "settings" && <Settings />}
       {tab === "migrate" && <Migrate />}
       {tab === "templates" && <CrudPage title="工作範本（T-60）" sub="新專案或標案得標時，依活動日期自動產生這些工作；offset 以活動日為 T 日，T-60 填 -60。「適用類型」空白是通用工作（每種活動都會產生），有勾選的只在該類型的專案產生。" prefix="template" canWrite fields={[
@@ -29,6 +29,7 @@ export default function Admin() {
         { name: "device_key", label: "設備識別碼", required: true, full: true }, { name: "name", label: "名稱（例如：櫃台桌機）" },
         { name: "registered_by", label: "登記人" }, { name: "active", label: "啟用", type: "checkbox" },
       ]} columns={[{ key: "name", label: "名稱" }, { key: "device_key", label: "識別碼" }, { key: "active", label: "啟用", render: d => d.active ? "是" : "否" }]} />}
+      {tab === "accounts" && <Accounts />}
       {tab === "audit" && <Audit />}
       {tab === "ai" && <AiUsage />}
     </>
@@ -48,6 +49,27 @@ function Settings() {
     <Page title="設定值">
       <Loading error={error} loading={loading && !data} />
       {data && <Table rows={data} onRow={busy ? undefined : edit} columns={[{ key: "note", label: "說明" }, { key: "value", label: "設定值" }, { key: "key", label: "代號", hideSm: true }]} />}
+    </Page>
+  );
+}
+
+/** 把帳號中心的資料併進公司系統資料庫（只做一次）。 */
+function Accounts() {
+  const { data, error, loading } = useLoad<{ merged: boolean }>("account.status");
+  const { busy, run } = useAction();
+  const merge = async () => {
+    if (!confirm("確定把帳號中心併入公司系統資料庫？\n\n完成後所有人（所有系統）都要重新登入一次，帳號密碼不變。")) return;
+    const r = await run(() => call<any>("account.merge"));
+    if (r) { alert("已合併 " + r.count + " 個帳號。請用原本的帳號密碼重新登入。"); logout(); }
+  };
+  return (
+    <Page title="帳號資料" sub="帳號、密碼、各系統角色。同仁只能改自己的密碼；開帳號和重設密碼在「人員」頁。">
+      <Loading error={error} loading={loading && !data} />
+      {data && (data.merged
+        ? <p>帳號資料已經在公司系統資料庫的「帳號」分頁，登入直接由本系統驗證。</p>
+        : <div className="card"><p>帳號資料目前在另一個試算表「imPR 帳號中心」。合併後會放進公司系統資料庫的「帳號」分頁，其他系統照常使用，不必修改。</p>
+          <p className="muted small">密碼是明碼，合併後能打開資料庫試算表的人都看得到，所以整個資料庫只能分享給管理者本人。</p>
+          <button className="btn primary" disabled={busy} onClick={merge}>{busy ? "合併中…" : "合併帳號資料"}</button></div>)}
     </Page>
   );
 }

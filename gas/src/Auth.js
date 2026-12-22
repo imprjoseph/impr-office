@@ -9,33 +9,20 @@ function authenticate_(token) {
   if (!token) throw new AppError(ERROR_CODES.AUTH, '請先登入', { authCode: 'TOKEN' });
   const key = 'sso:' + sha256Hex_(token);
   const cache = CacheService.getScriptCache();
-  const hit = cache.get(key);
-  if (hit) return JSON.parse(hit);
+  // 帳號有增修時版本會換，之前暫存的驗證結果就不算數（停用、改角色立即生效）
+  const got = cache.getAll([key, ACCOUNT_VERSION_KEY_]);
+  const version = got[ACCOUNT_VERSION_KEY_] || '';
+  if (got[key]) {
+    const hit = JSON.parse(got[key]);
+    if (hit.v === version) return hit.ctx;
+  }
   const ctx = contextFromVerify_(verifyWithAccountCenter_(token));
-  cache.put(key, JSON.stringify(ctx), SSO_CACHE_SECONDS_);
+  cache.put(key, JSON.stringify({ v: version, ctx }), SSO_CACHE_SECONDS_);
   return ctx;
 }
 
 function verifyWithAccountCenter_(token) {
-  let text;
-  try {
-    text = UrlFetchApp.fetch(AUTH_SERVICE_URL_, {
-      method: 'post',
-      contentType: 'text/plain',
-      payload: JSON.stringify({ action: 'verify', token, system: SSO_SYSTEM_ID_ }),
-      muteHttpExceptions: true,
-    }).getContentText();
-  } catch (e) {
-    throw new AppError(ERROR_CODES.AUTH, '暫時無法連線帳號中心，請稍後再試');
-  }
-  let res;
-  try {
-    res = JSON.parse(text);
-  } catch (e) {
-    throw new AppError(ERROR_CODES.AUTH, '帳號中心暫時無法使用，請稍後再試');
-  }
-  if (!res.ok) throw new AppError(ERROR_CODES.AUTH, res.error.message, { authCode: res.error.code });
-  return res.data;
+  return accountCall_('verify', { token, system: SSO_SYSTEM_ID_ });
 }
 
 /**
@@ -56,6 +43,7 @@ function contextFromVerify_(data) {
     manager: String(u.manager || '').toLowerCase(),
     type: isDispatch ? '派遣' : '正職',
     role,
+    accountAdmin: u.admin === true && !isDispatch, // 帳號管理員：可以開帳號、重設密碼
   };
 }
 

@@ -10,7 +10,7 @@ export const AUTH_URL: string = import.meta.env.VITE_AUTH_URL ||
 export const LOGIN_EVENT = "impr-office-login";
 
 export type Role = "admin" | "manager" | "accountant" | "staff" | "dispatch";
-export interface Me { account: string; name: string; email: string; dept: string; manager: string; type: string; role: Role }
+export interface Me { account: string; name: string; email: string; dept: string; manager: string; type: string; role: Role; /** 帳號管理員：可以開帳號、重設密碼 */ accountAdmin?: boolean }
 
 export class ApiError extends Error {
   constructor(public code: string, message: string, public details?: unknown) { super(message); }
@@ -36,11 +36,23 @@ export function logout() {
   window.dispatchEvent(new Event(LOGIN_EVENT));
 }
 
+// 帳號資料併入本系統後，登入、改密碼直接找自己的後端，不必經原帳號中心轉送（開站時由後端告知，記在這台裝置）
+const LOCAL_AUTH_KEY = "impr_office_auth_local";
+export function setLocalAuth(on: boolean) {
+  try { if (on) localStorage.setItem(LOCAL_AUTH_KEY, "1"); else localStorage.removeItem(LOCAL_AUTH_KEY); } catch { /* 無痕模式 */ }
+}
+function localAuth(): boolean {
+  try { return !!API_URL && localStorage.getItem(LOCAL_AUTH_KEY) === "1"; } catch { return false; }
+}
+
 /** 呼叫帳號中心（登入、改密碼）。帳號中心直接收 { action, ...欄位 }。 */
 async function authCall(action: string, data: Record<string, unknown>): Promise<any> {
   let res: Response;
   try {
-    res = await fetch(AUTH_URL, { method: "POST", body: JSON.stringify(Object.assign({ action }, data)) });
+    const body = Object.assign({ action }, data);
+    res = localAuth()
+      ? await fetch(API_URL, { method: "POST", body: JSON.stringify({ action: "auth", auth: body }) })
+      : await fetch(AUTH_URL, { method: "POST", body: JSON.stringify(body) });
   } catch {
     throw new ApiError("NETWORK", "無法連線到帳號中心，請檢查網路後再試");
   }

@@ -29,6 +29,8 @@ function doPost(e) {
     } catch (err) {
       throw new AppError(ERROR_CODES.VALIDATION, '請求格式錯誤');
     }
+    // 登入、改密碼與其他系統的驗證：此時還沒有登入，不走一般路由
+    if (body.action === 'auth') return jsonOutput_(accountGateway_(body.auth, body.proxied === true));
     const data = dispatchAction_(body.action, body.token, body.payload);
     // ms：伺服器處理時間，方便從瀏覽器開發者工具看哪個操作慢（不含任何資料）
     const res = { ok: true, data, ms: Date.now() - started };
@@ -72,7 +74,7 @@ function dispatchAction_(action, token, payload) {
  */
 function allRoutes_() {
   const providers = [
-    'sessionRoutes_', 'peopleRoutes_', 'clientRoutes_', 'supplierRoutes_', 'tenderRoutes_',
+    'sessionRoutes_', 'accountRoutes_', 'peopleRoutes_', 'clientRoutes_', 'supplierRoutes_', 'tenderRoutes_',
     'projectRoutes_', 'surveyRoutes_', 'budgetRoutes_', 'expenseRoutes_', 'attendanceRoutes_', 'dispatchRoutes_',
     'timesheetRoutes_', 'resourceRoutes_', 'inventoryRoutes_', 'partTimerRoutes_', 'importRoutes_', 'priceRefRoutes_', 'aiRoutes_', 'dashboardRoutes_', 'adminRoutes_', 'migrationRoutes_', 'publicTenderRoutes_',
   ];
@@ -108,7 +110,7 @@ const BOOT_PAGES_ = ['project.get', 'survey.get'];
 function bootFor_(ctx, withDashboard, page) {
   const routes = allRoutes_();
   const allowed = action => routes[action] && hasRole_(ctx, routes[action].roles);
-  const out = { me: ctx, lookups: null, dashboard: null, options: null, page: null };
+  const out = { me: ctx, accountsLocal: accountsLocal_(), lookups: null, dashboard: null, options: null, page: null };
   if (!hasRole_(ctx, INTERNAL_ROLES_)) return out;
   const want = page && typeof page === 'object' && BOOT_PAGES_.indexOf(page.action) !== -1 && allowed(page.action) ? page.action : null;
   const pagePayload = want && page.payload && typeof page.payload === 'object' ? normalizeInput_(page.payload) : {};

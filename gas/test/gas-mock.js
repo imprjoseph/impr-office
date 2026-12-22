@@ -40,6 +40,7 @@ class MockRange {
     return this;
   }
   setNumberFormat() { return this; }
+  setValue(v) { return this.setValues([[v]]); }
   // 公式另存在 sheet.formulas（key 為「列,欄」），測試只需要知道哪一格有公式、內容是什麼。
   getFormulas() { return this.getFormulasR1C1(); }
   getFormulasR1C1() {
@@ -68,7 +69,10 @@ class MockSheet {
   }
   resetCalls() { this.calls = { getValues: 0, getValue: 0, setValues: 0 }; }
   getName() { return this.name; }
+  setName(n) { const p = this.parent; if (p) { delete p.sheets[this.name]; p.sheets[n] = this; } this.name = n; return this; }
+  copyTo(ss) { const c = new MockSheet(this.name + ' 的副本'); c.data = this.data.map(r => (r || []).slice()); return ss.adopt(c); }
   getLastRow() { return this.data.length; }
+  getMaxRows() { return Math.max(1000, this.data.length); }
   getLastColumn() { return this.data.reduce((m, r) => Math.max(m, r.length), 0); }
   getDataRange() {
     return new MockRange(this, 1, 1, Math.max(1, this.getLastRow()), Math.max(1, this.getLastColumn()));
@@ -90,6 +94,8 @@ class MockSpreadsheet {
     return (this.sheets[name] = new MockSheet(name));
   }
   getSheets() { return Object.values(this.sheets); }
+  // MockSheet.copyTo 用：複製到這個試算表
+  adopt(sheet) { sheet.parent = this; this.sheets[sheet.name] = sheet; return sheet; }
   deleteSheet(sheet) { delete this.sheets[sheet.getName()]; }
 }
 
@@ -157,6 +163,9 @@ function createGasGlobals() {
         },
         gzip: blob => { const z = require('zlib').gzipSync(blob.buf); return { buf: z, getBytes: () => [...z].map(b => (b > 127 ? b - 256 : b)) }; },
         ungzip: blob => { const u = require('zlib').gunzipSync(blob.buf); return { buf: u, getDataAsString: () => u.toString('utf8') }; },
+        computeHmacSha256Signature: (value, key) => [...crypto.createHmac('sha256', key).update(value, 'utf8').digest()].map(b => (b > 127 ? b - 256 : b)),
+        base64EncodeWebSafe: data => Buffer.from(typeof data === 'string' ? Buffer.from(data, 'utf8') : data.map(b => b & 0xff)).toString('base64').replace(/\+/g, '-').replace(/\//g, '_'),
+        base64DecodeWebSafe: s => [...Buffer.from(s.replace(/-/g, '+').replace(/_/g, '/'), 'base64')].map(b => (b > 127 ? b - 256 : b)),
         base64Encode: bytes => Buffer.from(bytes.map(b => b & 0xff)).toString('base64'),
         base64Decode: str => [...Buffer.from(str, 'base64')].map(b => (b > 127 ? b - 256 : b)),
         computeDigest: (alg, text) => [...crypto.createHash('sha256').update(String(text), 'utf8').digest()].map(b => (b > 127 ? b - 256 : b)),

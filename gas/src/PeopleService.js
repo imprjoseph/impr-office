@@ -37,7 +37,7 @@ const PeopleService = {
    */
   syncFromAccountCenter(ctx) {
     requireRole_(ctx, [ROLES.ADMIN, ROLES.MANAGER], '同步人員');
-    const res = callAccountCenter_('directory', { token: ctx.token_, system: SSO_SYSTEM_ID_ });
+    const res = accountCall_('directory', { token: ctx.token_, system: SSO_SYSTEM_ID_ });
     return withScriptLock_(() => applyDirectory_(res.users || [], ctx.account));
   },
 
@@ -167,23 +167,6 @@ function applyDirectory_(users, actor) {
   repo.insertMany(inserts, actor);
   repo.updateMany(patches, actor);
   return { added: inserts.length, updated: Object.keys(patches).length };
-}
-
-function callAccountCenter_(action, body) {
-  let text;
-  try {
-    text = UrlFetchApp.fetch(AUTH_SERVICE_URL_, {
-      method: 'post',
-      contentType: 'text/plain',
-      payload: JSON.stringify(Object.assign({ action }, body)),
-      muteHttpExceptions: true,
-    }).getContentText();
-  } catch (e) {
-    throw new AppError(ERROR_CODES.AUTH, '暫時無法連線帳號中心，請稍後再試');
-  }
-  const res = JSON.parse(text);
-  if (!res.ok) throw new AppError(ERROR_CODES.AUTH, res.error.message, { authCode: res.error.code });
-  return res.data;
 }
 
 function peopleRoutes_() {
