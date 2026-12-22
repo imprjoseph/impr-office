@@ -11,9 +11,17 @@ function doGet() {
   return jsonOutput_({ ok: true, data: { service: 'imPR 公司系統 API' } });
 }
 
+// 各階段耗時（請求帶 timing: true 才回傳）：只有階段名稱與毫秒數，不含資料
+let timing_ = null;
+function mark_(label) {
+  if (timing_) timing_.push(label + ':' + (Date.now() - timing_.started));
+}
+
 function doPost(e) {
   const started = Date.now();
   resetRequestState_();
+  timing_ = [];
+  timing_.started = started;
   try {
     let body;
     try {
@@ -23,7 +31,9 @@ function doPost(e) {
     }
     const data = dispatchAction_(body.action, body.token, body.payload);
     // ms：伺服器處理時間，方便從瀏覽器開發者工具看哪個操作慢（不含任何資料）
-    return jsonOutput_({ ok: true, data, ms: Date.now() - started });
+    const res = { ok: true, data, ms: Date.now() - started };
+    if (body.timing === true) res.t = timing_;
+    return jsonOutput_(res);
   } catch (err) {
     return jsonOutput_(Object.assign(errorBody_(err), { ms: Date.now() - started }));
   }
@@ -32,10 +42,13 @@ function doPost(e) {
 function dispatchAction_(action, token, payload) {
   const route = allRoutes_()[action];
   if (!route) throw new AppError(ERROR_CODES.VALIDATION, '未知的操作：' + action);
+  mark_('start');
   const ctx = Object.assign({}, authenticate_(token));
+  mark_('auth');
   // 憑證只給需要代替使用者呼叫帳號中心的功能用（例如同步人員）；不可列舉，回傳 ctx 時不會帶出去。
   Object.defineProperty(ctx, 'token_', { value: token, enumerable: false });
   ensureSchema_();
+  mark_('schema');
   // 每條路由都要宣告 roles；沒宣告視為設定錯誤而不是預設開放，避免新路由忘了設權限就對所有人開放。
   if (!route.roles || !route.roles.length) throw new AppError(ERROR_CODES.FORBIDDEN, '操作未設定權限：' + action);
   requireRole_(ctx, route.roles);
@@ -43,7 +56,10 @@ function dispatchAction_(action, token, payload) {
   // 要讀很多張表的頁面，先一次讀回來（見 prefetch_）
   const run = () => {
     if (route.prefetch) prefetch_(typeof route.prefetch === 'function' ? route.prefetch(ctx) : route.prefetch);
-    return route.handler(input, ctx);
+    mark_('prefetch');
+    const out = route.handler(input, ctx);
+    mark_('handler');
+    return out;
   };
   // 算好的結果暫存（見 ResultCache.js）：資料沒變就不讀表、不重算
   if (route.resultCache) return cachedResult_(action, ctx, input, routeCacheTables_(route, ctx), run);

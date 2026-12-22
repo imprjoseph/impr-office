@@ -28,7 +28,7 @@ function noteTableWrite_(tableName) {
 }
 
 function tableVersionKey_(name) {
-  return 'tv:' + CACHE_VERSION_ + ':' + getSpreadsheet_().getId() + ':' + name;
+  return 'tv:' + CACHE_VERSION_ + ':' + sheetId_() + ':' + name;
 }
 
 /** 讀各表目前的資料版本（一次 getAll）；沒有的（第一次或被快取淘汰）就發一個新的。 */
@@ -57,7 +57,7 @@ function publishTableWrites_() {
     names.forEach(n => { parts[tableVersionKey_(n)] = Utilities.getUuid().slice(0, 8); });
     cache.putAll(parts, CACHE_TTL_SECONDS_);
     // 寫入當下已清過表的快取；flush 前若有人把舊資料放回去，這裡再清一次
-    names.forEach(n => { if (TABLES[n] && TABLES[n].cache) cache.remove(cacheKeyFor_(getSpreadsheet_().getId(), n)); });
+    names.forEach(n => { if (TABLES[n] && TABLES[n].cache) cache.remove(cacheKeyFor_(sheetId_(), n)); });
   } catch (e) {
     console.warn('換資料版本失敗：' + e.message);
   }
@@ -73,8 +73,11 @@ function resultToday_() {
 function resultCacheLookup_(action, ctx, payload, tables) {
   try {
     const parts = [action, ctx.account, ctx.role, JSON.stringify(payload || {}), resultToday_(), tables.slice().sort().join(','), tableVersions_(tables.slice().sort())];
+    mark_('versions');
     const key = 'rc:' + CACHE_VERSION_ + ':' + sha256Hex_(parts.join('|'));
-    return { key, hit: resultCacheGet_(key) };
+    const hit = resultCacheGet_(key);
+    mark_(hit === undefined ? 'rc-miss' : 'rc-hit');
+    return { key, hit };
   } catch (e) {
     return { key: null, hit: undefined };
   }
@@ -97,9 +100,11 @@ function resultCacheCompute_(look, tables, compute, label) {
   const extra = Object.keys(read).filter(t => tables.indexOf(t) === -1);
   if (extra.length) {
     console.warn('結果暫存略過 ' + label + '：讀到沒宣告的表 ' + extra.join(', '));
+    mark_('rc-skip(' + extra.join('+') + ')');
     return value;
   }
   resultCachePut_(look.key, value);
+  mark_('rc-put');
   return value;
 }
 

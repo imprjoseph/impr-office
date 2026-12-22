@@ -27,8 +27,8 @@ const TASK_FIELDS_ = ['category', 'title', 'owner_account', 'assistant_account',
 const TASK_PROGRESS_FIELDS_ = ['status', 'progress_note', 'next_step', 'blocker', 'waiting_on'];
 const TEMPLATE_FIELDS_ = ['category', 'title', 'offset_days', 'priority', 'role', 'done_criteria', 'tip', 'sort', 'project_types'];
 
-// 專案列表用到的表（結果暫存依這些表的版本判斷要不要重算）
-const PROJECT_LIST_TABLES_ = ['projects', 'project_tasks'];
+// 專案列表用到的表（結果暫存依這些表的版本判斷要不要重算）；客戶只填名稱的舊專案會查客戶表補上 client_id
+const PROJECT_LIST_TABLES_ = ['projects', 'project_tasks', 'clients'];
 
 const ProjectService = {
   /** 能不能看這個專案的財務欄位：財務角色，或是這個專案的 PM。 */

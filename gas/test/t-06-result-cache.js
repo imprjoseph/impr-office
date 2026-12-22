@@ -30,6 +30,18 @@ module.exports = (test, { assert }) => {
     assert.strictEqual(call('hazel', 'dashboard.me', {}).myProjects.find(x => x.id === p.id).stats.done, before + 1);
   });
 
+  test('[結果暫存] 只填客戶名稱的舊專案（會查客戶表）也能暫存；主管看得到財務也一樣', env => {
+    const { call } = env;
+    call('boss', 'client.create', { record: { name: '客戶乙' } });
+    call('hazel', 'project.create', { record: { name: '舊專案', client_name: '客戶乙', start_date: '2027-05-01' } });
+    call('mgr', 'project.list', {});
+    call('mgr', 'dashboard.me', {});
+    reset(env);
+    call('mgr', 'project.list', {});
+    call('mgr', 'dashboard.me', {});
+    assert.strictEqual(env.sheetsApiCalls + reads(env), 0, '第二次不該讀表');
+  });
+
   test('[結果暫存] 每人各自一份；session.boot 也用暫存，第二次開站不讀表', env => {
     const { call } = env;
     call('hazel', 'project.create', { record: { name: '甲', start_date: '2027-03-10', pm_account: 'hazel' } });

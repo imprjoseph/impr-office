@@ -30,6 +30,13 @@ function resetRequestState_() {
   if (typeof touchedTables_ !== 'undefined') { touchedTables_ = {}; tablesRead_ = null; }
 }
 
+/**
+ * 資料庫試算表的 ID：直接讀設定，不必打開試算表（openById 每次要 0.3 秒以上，快取鍵只需要 ID）。
+ */
+function sheetId_() {
+  return prop_('SHEET_ID') || getSpreadsheet_().getId();
+}
+
 function getSpreadsheet_() {
   if (spreadsheet_) return spreadsheet_;
   const id = prop_('SHEET_ID');

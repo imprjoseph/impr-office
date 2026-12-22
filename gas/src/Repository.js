@@ -53,7 +53,7 @@ function prefetch_(tableNames) {
   if (need.length < 2 || !sheetsApiUsable_()) return;
   let res;
   try {
-    res = Sheets.Spreadsheets.Values.batchGet(getSpreadsheet_().getId(), {
+    res = Sheets.Spreadsheets.Values.batchGet(sheetId_(), {
       ranges: need.map(r => "'" + r.def.sheet.replace(/'/g, "''") + "'"),
       valueRenderOption: 'UNFORMATTED_VALUE',
       dateTimeRenderOption: 'SERIAL_NUMBER',
@@ -421,7 +421,7 @@ class SheetRepository {
 
   // key 帶試算表 ID：CacheService 是整個腳本共用，驗證用的暫存試算表若共用 key，會把假資料留給正式庫讀 6 小時。
   cacheKey_() {
-    return cacheKeyFor_(getSpreadsheet_().getId(), this.tableName);
+    return cacheKeyFor_(sheetId_(), this.tableName);
   }
 
   /**

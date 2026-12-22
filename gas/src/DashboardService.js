@@ -52,7 +52,7 @@ const SETTING_FIELDS_ = ['value'];
 
 function dashboardRoutes_() {
   return {
-    'dashboard.me': { roles: INTERNAL_ROLES_, prefetch: dashboardTables_, resultCache: { tables: ctx => dashboardTables_(ctx).concat(['settings']) }, handler: (p, ctx) => DashboardService.forMe(ctx) },
+    'dashboard.me': { roles: INTERNAL_ROLES_, prefetch: dashboardTables_, resultCache: { tables: ctx => dashboardTables_(ctx).concat(['settings', 'clients']) }, handler: (p, ctx) => DashboardService.forMe(ctx) },
   };
 }
 
