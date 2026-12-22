@@ -73,6 +73,22 @@ const PeopleService = {
     return Object.assign(repo.restoreSnapshot(repo.readForWrite(old.id), patch, ctx.account), { restored: true });
   },
 
+  /** 刪除過或已停用的人（給「加回」用）：只回辨認需要的欄位。 */
+  removed() {
+    return repo_('people').findAll({ includeDeleted: true }).filter(p => p.is_deleted || p.active === false)
+      .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))
+      .map(p => ({ id: p.id, account: p.account, name: p.name, dept: p.dept, kind: p.kind, source: p.source, is_deleted: !!p.is_deleted, updated_at: p.updated_at }));
+  },
+
+  restore(id, ctx) {
+    return withScriptLock_(() => {
+      const old = repo_('people').findById(id, { includeDeleted: true });
+      if (!old) throw new AppError(ERROR_CODES.NOT_FOUND, '找不到這個人');
+      if (!old.is_deleted && old.active !== false) throw new AppError(ERROR_CODES.VALIDATION, '「' + old.name + '」已經在名單上了');
+      return this.restore_(old, {}, ctx);
+    });
+  },
+
   /** 修改：人事欄位都能改；姓名、部門、主管等只有手動新增的人能在這裡改（帳號中心來的請到帳號中心改）。 */
   update(id, expected, patch, ctx) {
     return withScriptLock_(() => {
@@ -181,6 +197,8 @@ function peopleRoutes_() {
       const a = updateArgs_(p, PEOPLE_FIELDS_.concat(PEOPLE_MANUAL_FIELDS_), '人員');
       return PeopleService.update(a.id, a.expected, a.patch, ctx);
     } },
+    'people.removed': { roles: [ROLES.ADMIN, ROLES.MANAGER], handler: () => PeopleService.removed() },
+    'people.restore': { roles: [ROLES.ADMIN, ROLES.MANAGER], handler: (p, ctx) => PeopleService.restore(requireString_(p, 'id'), ctx) },
     'people.delete': { roles: [ROLES.ADMIN, ROLES.MANAGER], handler: (p, ctx) =>
       PeopleService.remove(requireString_(p, 'id'), requireString_(p, 'expectedUpdatedAt'), ctx) },
   };

@@ -77,6 +77,22 @@ module.exports = (test, { assert }) => {
     assert.strictEqual(sync(users).updated, 0, '沒變動就不重寫');
   });
 
+  test('[人員] 已刪除的人清單：可一鍵加回，不必記得帳號；在名單上的不能重複加回；staff 不能用', ({ call }) => {
+    call('boss', 'people.sync');
+    const m = call('mgr', 'people.create', { record: { name: '小林', phone: '0922' } });
+    assert.strictEqual(call('mgr', 'people.removed').length, 0);
+    call('mgr', 'people.delete', { id: m.id, expectedUpdatedAt: m.updated_at });
+    const gone = call('mgr', 'people.removed');
+    assert.deepStrictEqual([gone.length, gone[0].name, 'phone' in gone[0]], [1, '小林', false]);
+    const back = call('mgr', 'people.restore', { id: m.id });
+    assert.deepStrictEqual([back.id, back.account, back.phone, back.source], [m.id, m.account, '0922', 'manual']);
+    assert.ok(call('mgr', 'people.list').some(p => p.id === m.id));
+    assert.strictEqual(call('mgr', 'people.removed').length, 0);
+    assert.throws(() => call('mgr', 'people.restore', { id: m.id }), /已經在名單上/);
+    assert.throws(() => call('hazel', 'people.removed'), e => e.code === 'FORBIDDEN_ERROR');
+    assert.throws(() => call('hazel', 'people.restore', { id: m.id }), e => e.code === 'FORBIDDEN_ERROR');
+  });
+
   test('[客戶] 新增、同名（忽略空白大小寫）擋下、統編格式與重複、樂觀鎖', ({ call }) => {
     const c = call('hazel', 'client.create', { record: { name: '數位發展部', tax_id: '12345678' } });
     assert.throws(() => call('amy', 'client.create', { record: { name: '數位 發展部' } }), e => /同名/.test(e.message));

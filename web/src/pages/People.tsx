@@ -15,6 +15,7 @@ export default function People() {
   const [draft, setDraft] = useState<any>(null);
   const [editing, setEditing] = useState<any | null | undefined>(undefined);
   const [kind, setKind] = useState("");
+  const [showRemoved, setShowRemoved] = useState(false);
   const { busy, run } = useAction();
   const canEdit = lk.can("admin", "manager");
   const isNew = editing === null;
@@ -38,7 +39,7 @@ export default function People() {
   const remove = () => {
     const before = editing;
     if (!before) return;
-    const note = before.source === "manual" ? "" : "\n\n這個人的帳號還在帳號中心；要停止他登入，請到帳號中心停用。之後同步也不會把他加回來；要加回來，用「新增人員」填帳號「" + before.account + "」。";
+    const note = before.source === "manual" ? "" : "\n\n這個人的帳號還在帳號中心；要停止他登入，請到帳號中心停用。之後同步也不會把他加回來；要加回來，按人員頁上方的「已刪除的人」。";
     if (!confirm("確定刪除「" + before.name + "」？過去的紀錄會保留。" + note)) return;
     close();
     ls.remove(before, () => call("people.delete", { id: before.id, expectedUpdatedAt: before.updated_at }), { ok: "已刪除", onDone: () => lk.refresh(["people"]) });
@@ -47,7 +48,7 @@ export default function People() {
   const fields: Field[] = [
     ...(manual ? [
       { name: "name", label: "姓名", required: true } as Field,
-      { name: "account", label: "帳號／識別碼（空白自動產生）",  hint: "沒有帳號中心帳號的人，不能登入系統。以前刪除過的人，填原本的帳號就會加回來" } as Field,
+      { name: "account", label: "帳號／識別碼（空白自動產生）",  hint: "沒有帳號中心帳號的人，不能登入系統。以前刪除過的人，請按「已刪除的人」加回來" } as Field,
       { name: "kind", label: "類型", type: "select", options: ["正職", "派遣"], required: true } as Field,
       { name: "dept", label: "部門" } as Field,
       { name: "manager_account", label: "主管", type: "select", options: [["", "（無）"], ...managers.map(p => [p.account, p.name] as [string, string])] } as Field,
@@ -63,6 +64,7 @@ export default function People() {
     <Page title="人員" sub="有帳號中心帳號的人：姓名、部門、主管在帳號中心維護，按「從帳號中心同步」更新；這裡補地區、合約等人事資料。沒有帳號的人（外部協力等）用「新增人員」在這裡建立。"
       actions={canEdit && <>
         <button className="btn" onClick={sync} disabled={busy}>從帳號中心同步</button>
+        <button className="btn" onClick={() => setShowRemoved(true)}>已刪除的人</button>
         <button className="btn primary" onClick={() => setEditing(null)}>＋ 新增人員</button>
       </>}>
       <div className="toolbar">
@@ -77,6 +79,7 @@ export default function People() {
         { key: "role", label: "新系統", render: p => p.source === "manual" ? <Badge text="無帳號" /> : p.office_role ? <Badge text={ROLE_LABEL[p.office_role] || p.office_role} tone="green" /> : <Badge text="未開通" tone="yellow" /> },
         ...(canEdit ? [{ key: "x", label: "", render: (p: any) => <button className="btn small" disabled={p._pending} onClick={e => { e.stopPropagation(); setEditing(p); }}>編輯</button> }] : []),
       ]} />}
+      {showRemoved && <RemovedPeople onClose={() => setShowRemoved(false)} onRestored={() => { reload(); lk.refresh(["people"]); }} />}
       {editing !== undefined && (
         <Modal title={editing ? editing.name : "新增人員"} onClose={close}>
           {editing && !manual && <p className="muted small">姓名、帳號、部門、主管、類型來自帳號中心（{editing.account}・{editing.dept || "無部門"}・主管 {lk.nameOf(editing.manager_account) || "無"}），要改請到帳號中心，再按「從帳號中心同步」。</p>}
@@ -87,5 +90,26 @@ export default function People() {
         </Modal>
       )}
     </Page>
+  );
+}
+
+/** 刪除過或停用的人：按「加回」恢復原本那筆，過去的紀錄接得上。 */
+function RemovedPeople({ onClose, onRestored }: { onClose: () => void; onRestored: () => void }) {
+  const { data, error, loading, reload } = useLoad<any[]>("people.removed");
+  const { busy, run } = useAction();
+  const restore = async (p: any) => {
+    const r = await run(() => call<any>("people.restore", { id: p.id }), "已加回「" + p.name + "」");
+    if (r) { reload(); onRestored(); }
+  };
+  return (
+    <Modal title="已刪除的人" onClose={onClose}>
+      <p className="muted small">加回後恢復原本那筆資料。這裡不會開帳號：帳號中心已停用的人，加回後仍不能登入。</p>
+      <Loading error={error} loading={loading && !data} />
+      {data && <Table rows={data} empty="沒有刪除或停用的人。" columns={[
+        { key: "name", label: "姓名", render: p => <><b>{p.name}</b><small className="muted block">{p.source === "manual" ? "手動新增" : p.account}{p.dept ? "・" + p.dept : ""}</small></> },
+        { key: "s", label: "狀態", render: p => <Badge text={p.is_deleted ? "已刪除" : "已停用"} /> },
+        { key: "x", label: "", render: p => <button className="btn small" disabled={busy} onClick={() => restore(p)}>加回</button> },
+      ]} />}
+    </Modal>
   );
 }
