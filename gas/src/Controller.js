@@ -101,7 +101,7 @@ function sessionRoutes_() {
 const BOOT_LOOKUPS_ = { people: 'people.list', projects: 'project.list', clients: 'client.list', suppliers: 'supplier.list' };
 
 // 固定的選項清單：不會在使用中改變，開站時一起帶回，前端就不必每頁再打一次 API
-const BOOT_OPTIONS_ = ['project.options', 'project.types', 'budget.categories'];
+const BOOT_OPTIONS_ = ['project.options', 'project.types', 'budget.categories', 'expense.options'];
 // 直接開某個專案（或場勘連結）的網址時，那一頁的資料也一起帶回，省掉「先開站、再載入頁面」的第二趟
 const BOOT_PAGES_ = ['project.get', 'survey.get'];
 

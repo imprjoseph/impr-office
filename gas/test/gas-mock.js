@@ -28,6 +28,8 @@ class MockRange {
   }
   setValues(values) {
     this.sheet.calls.setValues++;
+    // 和真的一樣：SpreadsheetApp 的寫入要 flush 之後，Sheets API（batchGet）才讀得到
+    if (!this.sheet.committed) this.sheet.committed = this.sheet.data.map(row => (row || []).slice());
     if (values.length !== this.numRows || values.some(r => r.length !== this.numCols)) {
       throw new Error('setValues dimension mismatch');
     }
@@ -121,7 +123,7 @@ function createGasGlobals() {
     globals: {
       console,
       SpreadsheetApp: {
-        flush: () => {},
+        flush: () => { Object.values(spreadsheet.sheets).forEach(s => { s.committed = null; }); },
         openById: id => {
           const found = id === spreadsheet.getId() ? spreadsheet : created.find(s => s.getId() === id);
           if (!found) throw new Error('not found: ' + id);
@@ -209,7 +211,7 @@ function createGasGlobals() {
           if (env.sheetsApiFail) throw new Error('API has not been enabled');
           return { valueRanges: opts.ranges.map(r => {
             const sheet = spreadsheet.getSheetByName(r.replace(/^'|'$/g, '').replace(/''/g, "'"));
-            const values = (sheet ? sheet.data : []).map(row => {
+            const values = (sheet ? sheet.committed || sheet.data : []).map(row => {
               const out = row.map(v => (v instanceof Date ? v.getTime() / 86400000 + 25569 : v));
               while (out.length && (out[out.length - 1] === '' || out[out.length - 1] === null || out[out.length - 1] === undefined)) out.pop();
               return out;

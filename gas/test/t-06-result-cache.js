@@ -149,4 +149,49 @@ module.exports = (test, { assert }) => {
     assert.strictEqual(String(o.flag || ''), [...day.outFlags].join(','));
     assert.strictEqual(o.over_min, day.overMin);
   });
+
+  test('[請款] 清單第二次不讀表；送出、付款不重算毛利；核准只寫一次專案表且用的是剛寫入的費用', env => {
+    const { call } = env;
+    call('boss', 'people.sync');
+    const mk = name => {
+      const { project } = call('hazel', 'project.create', { record: { name, pm_account: 'hazel' } });
+      const line = call('hazel', 'budget.addLine', { project_id: project.id, record: { category: '場地', item: '會議廳', quote_amount: 100000, cost_estimate: 10000 } });
+      return { id: project.id, line: line.id };
+    };
+    const a = mk('甲'), b = mk('乙');
+    const total = id => call('hazel', 'project.get', { id }).project.cost_actual_total;
+    const items = [{ item: '會議室', quantity: 1, unit_price: 50000, pay_method: '公司刷卡', voucher_type: '發票',
+      alloc: [{ project_id: a.id, budget_line_id: a.line, amount: 30000 }, { project_id: b.id, budget_line_id: b.line, amount: 20000 }] }];
+    let e = call('amy', 'expense.create', { record: { items } });
+    const l1 = call('amy', 'expense.list', { scope: 'mine' });
+    reset(env);
+    assert.strictEqual(JSON.stringify(call('amy', 'expense.list', { scope: 'mine' })), JSON.stringify(l1));
+    assert.strictEqual(env.sheetsApiCalls + reads(env), 0);
+    const projSheet = Object.values(env.spreadsheet.sheets).find(s => s.data.some(r => r && r.indexOf(a.id) !== -1 && r.indexOf('甲') !== -1));
+    const step = (who, action, extra) => {
+      projSheet.resetCalls();
+      e = call(who, 'expense.' + action, Object.assign({ id: e.id, expectedUpdatedAt: e.updated_at }, extra));
+      return projSheet.calls.setValues;
+    };
+    assert.strictEqual(step('amy', 'submit'), 0);
+    assert.strictEqual(call('mgr', 'expense.list', { scope: 'approve' }).length, 1, '送出後主管馬上看得到');
+    assert.strictEqual(step('mgr', 'approve'), 1, '兩個專案只寫一次');
+    assert.strictEqual(total(a.id), 30000);
+    assert.strictEqual(total(b.id), 20000);
+    assert.strictEqual(step('acc', 'pay', { note: '匯款' }), 0);
+    assert.strictEqual(total(a.id), 30000, '付款後成本不變');
+    assert.strictEqual(call('mgr', 'expense.list', { scope: 'approve' }).length, 0);
+    // 同仁看不到別人的請款，也不能拿到主管的那份暫存
+    assert.strictEqual(call('hazel', 'expense.list', { scope: 'mine' }).length, 0);
+    assert.throws(() => call('hazel', 'expense.list', { scope: 'all' }), e2 => e2.code === 'FORBIDDEN_ERROR');
+  });
+
+  test('[考勤] 公司 IP 用全形逗號、頓號、空白、換行分隔都認得', env => {
+    const { app } = env;
+    app.withScriptLock_(() => {
+      const s = app.repo_('settings').findAll().find(x => x.key === 'office_ips');
+      app.repo_('settings').updateMany({ [s.id]: { value: '1.1.1.1，2.2.2.2、3.3.3.3 4.4.4.4\n5.5.5.5,' } }, 'boss');
+    });
+    assert.deepStrictEqual([...app.officeIps_()], ['1.1.1.1', '2.2.2.2', '3.3.3.3', '4.4.4.4', '5.5.5.5']);
+  });
 };

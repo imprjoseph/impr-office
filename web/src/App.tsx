@@ -8,7 +8,7 @@ import { BarChart3, Briefcase, Calculator, Building2, CalendarClock, ClipboardLi
 import { call, hasValidToken, LOGIN_EVENT, logout, Me } from "./api";
 import { Login, PasswordModal } from "./pages/Login";
 import { lookupIp, recentIp } from "./ip";
-import { clearLoadMemo, Loading, LookupProvider, primeLoad, restoreSnapshot, waitForBoot, ToastProvider, useLookups } from "./ui";
+import { clearLoadMemo, Loading, LookupProvider, preload, primeLoad, restoreSnapshot, waitForBoot, ToastProvider, useLookups } from "./ui";
 import Dashboard from "./pages/Dashboard";
 
 // 首頁以外的頁面用到才下載：第一次開網站要下載的程式小很多，手機上差最多。
@@ -209,7 +209,11 @@ export default function App() {
       setMe(b.me);
       // 畫面出來後，趁空檔先下載最常用的專案頁
       const idle = (window as any).requestIdleCallback || ((f: () => void) => setTimeout(f, 1500));
-      if (b.me.role !== "dispatch") idle(() => { projects(); });
+      if (b.me.role !== "dispatch") idle(() => {
+        projects(); import("./pages/Expenses");
+        // 請款清單先抓好（含匯款資料，只放記憶體、不存在裝置上）
+        preload("expense.list", { scope: "mine" });
+      });
       // 先查好對外 IP（打卡判斷辦公室用），進考勤頁就不必先等它
       idle(() => { if (!recentIp()) lookupIp().catch(() => undefined); });
     }).catch(e => { if (e.code !== "TOKEN") setError(e.message); });

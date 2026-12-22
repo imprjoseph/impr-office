@@ -51,6 +51,8 @@ function prefetch_(tableNames) {
     need.push(repo);
   });
   if (need.length < 2 || !sheetsApiUsable_()) return;
+  // 這個請求剛寫過、還沒送出的內容，Sheets API 讀不到：先送出再讀，不然會拿到舊值
+  if (Object.keys(touchedTables_).length) SpreadsheetApp.flush();
   let res;
   try {
     res = Sheets.Spreadsheets.Values.batchGet(sheetId_(), {

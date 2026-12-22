@@ -273,7 +273,8 @@ function tripFields_(input) {
  * 管理者可以一鍵把目前 IP 加進辦公室 IP、把這台設備登記成打卡設備（公司 IP 設定就是這兩步）。
  */
 function officeIps_() {
-  return String(setting_('office_ips') || '').split(',').map(x => x.trim()).filter(Boolean);
+  // 管理者手動輸入時可能用到全形逗號、頓號、空白或換行，都當分隔
+  return String(setting_('office_ips') || '').split(/[,，、;；\s]+/).filter(Boolean);
 }
 
 function whereAmI_(ip, deviceKey) {

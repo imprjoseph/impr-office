@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState } from "react";
 import { call } from "../api";
-import { Badge, Loading, Modal, Page, SavingBadge, Table, Tabs, money, shortDate, todayIso, useAction, useListSave, useLoad, useLookups } from "../ui";
+import { Badge, Loading, Modal, Page, SavingBadge, Table, Tabs, loadThen, money, preload, shortDate, todayIso, useListSave, useLoad, useLookups } from "../ui";
 import { EXPENSE_LABEL } from "./Dashboard";
 import { downloadXlsx, XCell } from "../xlsx";
 
@@ -87,12 +87,14 @@ export default function Expenses() {
   if (lk.can("admin", "manager", "accountant")) tabs.push(["all", "全部"]);
   const [scope, setScope] = useState("mine");
   const expList = useLoad<any[]>("expense.list", { scope });
-  const { data, error, loading, reload } = expList;
+  const { error, loading } = expList;
+  const data = expList.stale ? null : expList.data; // 剛切分頁、新清單還沒回來時，不顯示上一個分頁的內容
   const ls = useListSave(expList);
   const [editing, setEditing] = useState<any | null | undefined>(undefined);
   const [draft, setDraft] = useState<any>(null);
   const [viewing, setViewing] = useState<any | null>(null);
-  const { busy, run } = useAction();
+  // 主管、會計的分頁先抓好，切過去就有
+  useEffect(() => { tabs.filter(t => t[0] === "approve" || t[0] === "pay").forEach(t => preload("expense.list", { scope: t[0] })); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = (record: any) => {
     const before = editing || null;
@@ -102,11 +104,14 @@ export default function Expenses() {
       ? call("expense.update", { id: before.id, expectedUpdatedAt: before.updated_at, patch: record })
       : call("expense.create", { record }), { ok: "已儲存草稿", onFail: () => { setDraft(record); setEditing(before); } });
   };
-  const act = async (e: any, action: string, ok: string, needNote?: string) => {
+  // 送出、核准、退回、付款：按下就關視窗、列表先改好，背景存檔；沒成功會還原並說明原因
+  const NEXT: Record<string, string> = { submit: "submitted", approve: "approved", reject: "rejected", pay: "paid" };
+  const act = (e: any, action: string, ok: string, needNote?: string) => {
     let note: string | null = null;
     if (needNote) { note = prompt(needNote); if (note === null) return; }
-    const r = await run(() => call("expense." + action, { id: e.id, expectedUpdatedAt: e.updated_at, note }), ok);
-    if (r) { setViewing(null); reload(); }
+    if (action === "reject" && !note!.trim()) { alert("退回請寫原因，申請人才知道要改什麼"); return; }
+    setViewing(null);
+    ls.save(e, { status: NEXT[action] }, () => call("expense." + action, { id: e.id, expectedUpdatedAt: e.updated_at, note }), { ok });
   };
   const projectsOf = (e: any) => {
     const ids = [...new Set(itemsOf(e).flatMap(r => allocsOf(r).map(a => a.project_id)).filter(Boolean))] as string[];
@@ -147,7 +152,7 @@ export default function Expenses() {
         <button className="btn primary" onClick={() => setEditing(null)}>＋ 新增請款</button>
       </>}>
       <SavingBadge pending={ls.pending} /><Tabs tabs={tabs} value={scope} onChange={setScope} />
-      <Loading error={error} loading={loading && !data} />
+      <Loading error={error} loading={(loading || expList.stale) && !data} />
       {data && <>
         <div className="exp-filter">
           <label>請款日期 <input type="date" value={from} onChange={e => setFrom(e.target.value)} aria-label="請款日期起" /></label>
@@ -187,20 +192,20 @@ export default function Expenses() {
           <Summary items={itemsOf(viewing)} />
           <div className="modal-foot">
             {viewing.claimant_account === lk.me.account && ["draft", "rejected"].includes(viewing.status) && <>
-              <button className="btn danger-link" disabled={busy} onClick={() => {
+              <button className="btn danger-link" onClick={() => {
                 const before = viewing;
                 if (!confirm("確定刪除這筆請款「" + before.description + "」？")) return;
                 setViewing(null);
                 ls.remove(before, () => call("expense.delete", { id: before.id, expectedUpdatedAt: before.updated_at }), { ok: "已刪除" });
               }}>刪除</button>
               <button className="btn" onClick={() => { setViewing(null); setEditing(viewing); }}>修改</button>
-              <button className="btn primary" disabled={busy} onClick={() => act(viewing, "submit", "已送出，等待主管核准")}>送出</button>
+              <button className="btn primary" onClick={() => act(viewing, "submit", "已送出，等待主管核准")}>送出</button>
             </>}
             {scope === "approve" && viewing.status === "submitted" && <>
-              <button className="btn" disabled={busy} onClick={() => act(viewing, "reject", "已退回", "退回原因（申請人會看到）")}>退回</button>
-              <button className="btn primary" disabled={busy} onClick={() => act(viewing, "approve", "已核准")}>核准</button>
+              <button className="btn" onClick={() => act(viewing, "reject", "已退回", "退回原因（申請人會看到）")}>退回</button>
+              <button className="btn primary" onClick={() => act(viewing, "approve", "已核准")}>核准</button>
             </>}
-            {scope === "pay" && viewing.status === "approved" && <button className="btn primary" disabled={busy} onClick={() => act(viewing, "pay", "已付款", "付款備註（例如匯款日期、帳號末五碼）")}>標記已付款</button>}
+            {scope === "pay" && viewing.status === "approved" && <button className="btn primary" onClick={() => act(viewing, "pay", "已付款", "付款備註（例如匯款日期、帳號末五碼）")}>標記已付款</button>}
           </div>
         </Modal>
       )}
@@ -255,7 +260,7 @@ function ExpenseEditor({ initial, onSubmit, onCancel }: { initial: any | null; o
   const loadLines = (pid?: string | null) => {
     if (!pid || lines[pid]) return;
     setLines(m => ({ ...m, [pid]: [] }));
-    call<any[]>("budget.lineOptions", { project_id: pid }).then(ls => setLines(m => ({ ...m, [pid]: ls || [] }))).catch(() => {});
+    loadThen<any[]>("budget.lineOptions", { project_id: pid }, ls => setLines(m => ({ ...m, [pid]: ls || [] })));
   };
   useEffect(() => { rows.forEach(r => allocsOf(r).forEach(a => loadLines(a.project_id))); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 

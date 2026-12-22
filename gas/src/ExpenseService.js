@@ -19,6 +19,11 @@ const EXPENSE_PERSON_METHODS_ = ['同仁代墊', '暫借款'];
 const EXPENSE_VOUCHERS_ = ['發票', '收據', '其他憑證', '無憑證'];
 const EXPENSE_CATEGORIES = ['交通', '餐費', '住宿', '印刷輸出', '設備租借', '採購', '郵電', '供應商款項', '講師費', '雜支'];
 
+// 請款清單用到的表（一次讀回；結果暫存依這些表的版本判斷要不要重算）
+const EXPENSE_LIST_TABLES_ = ['expense_claims', 'budget_lines', 'projects'];
+// 只有這兩種狀態計入專案實際成本（和 countedExpenses_ 一致）
+const expenseCounted_ = status => status === EXPENSE_STATUS.APPROVED || status === EXPENSE_STATUS.PAID;
+
 const ExpenseService = {
   create(data, ctx) {
     return withScriptLock_(() => {
@@ -116,8 +121,10 @@ const ExpenseService = {
       const repo = repo_('expense_claims');
       const snapshot = loadCurrentForWrite_(repo, id, expected);
       const saved = repo.writeSnapshot(snapshot, decide(snapshot.record), ctx.account);
-      // 狀態變動可能讓費用開始或停止計入成本（核准、付款、退回），分攤到的專案都重算。
-      expenseProjectIds_(saved).forEach(pid => BudgetService.recalc(pid, ctx.account));
+      // 只有「開始計入」或「停止計入」成本時才重算毛利（核准）；送出、退回、付款不改變專案成本，不必重算。
+      if (expenseCounted_(snapshot.record.status) !== expenseCounted_(saved.status)) {
+        BudgetService.recalcMany(expenseProjectIds_(saved), ctx.account);
+      }
       audit_(ctx, 'expense.' + saved.status, 'expense_claims', saved.id, { amount: saved.amount });
       return saved;
     });
@@ -132,6 +139,7 @@ const ExpenseService = {
     const parts = String(id).split('#');
     const claimId = parts[0];
     return withScriptLock_(() => {
+      prefetch_(['expense_claims'].concat(MARGIN_TABLES_));
       const repo = repo_('expense_claims');
       const e = repo.findById(claimId);
       if (!e) throw new AppError(ERROR_CODES.NOT_FOUND, '找不到這筆請款');
@@ -355,7 +363,7 @@ function expenseRoutes_() {
     'expense.categories': { roles: INTERNAL_ROLES_, handler: () => EXPENSE_CATEGORIES },
     'expense.payees': { roles: INTERNAL_ROLES_, handler: () => EXPENSE_PAYEES_ },
     'expense.options': { roles: INTERNAL_ROLES_, handler: () => ({ categories: EXPENSE_CATEGORIES, payMethods: EXPENSE_PAY_METHODS_, vouchers: EXPENSE_VOUCHERS_ }) },
-    'expense.list': { roles: INTERNAL_ROLES_, handler: (p, ctx) => ExpenseService.list(requireString_(p, 'scope'), ctx) },
+    'expense.list': { roles: INTERNAL_ROLES_, prefetch: EXPENSE_LIST_TABLES_, resultCache: { tables: EXPENSE_LIST_TABLES_ }, handler: (p, ctx) => ExpenseService.list(requireString_(p, 'scope'), ctx) },
     'expense.create': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
       ExpenseService.create(pickAllowed_(p.record || {}, EXPENSE_FIELDS_, '請款'), ctx) },
     'expense.update': { roles: INTERNAL_ROLES_, handler: (p, ctx) => {

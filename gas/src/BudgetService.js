@@ -91,6 +91,9 @@ const CHANGE_KINDS_ = ['增項', '減項'];
 const BUDGET_CATEGORIES = ['場地', '硬體設備', '視覺設計', '印刷輸出', '餐飲', '交通住宿', '講師貴賓', '人力', '媒體宣傳',
   '攝影錄影', '佈置', '保險', '雜支', '管理費'];
 
+// 重算毛利要讀的表（費用表另外算：重算常發生在剛寫完費用之後）
+const MARGIN_TABLES_ = ['projects', 'budget_lines', 'project_changes', 'attendance', 'dispatch_assignments', 'settings'];
+
 const BudgetService = {
   forProject(projectId) {
     const project = repo_('projects').findById(projectId) || {};
@@ -135,25 +138,40 @@ const BudgetService = {
    * 不然 PM 正開著專案頁時，有人報帳核准就會讓 PM 存檔衝突。呼叫端可能已持有 lock。
    */
   recalc(projectId, actor) {
+    return this.recalcMany([projectId], actor)[0] || null;
+  },
+
+  /** 一次重算多個專案（一筆請款分攤到多個專案時）：表只讀一次、專案表只寫一次。 */
+  recalcMany(projectIds, actor) {
+    if (!projectIds.length) return [];
     return withScriptLock_(() => {
-      const project = repo_('projects').findById(projectId);
-      if (!project) return null;
-      const t = computeMargin_(
-        repo_('budget_lines').findWhere(l => l.project_id === projectId),
-        repo_('project_changes').findWhere(c => c.project_id === projectId),
-        countedExpenses_(projectId),
-        laborCostOf_(projectId)).totals;
-      const threshold = project.margin_threshold !== null && project.margin_threshold !== undefined
-        ? Number(project.margin_threshold) : Number(setting_('margin_threshold'));
-      const patch = {
-        quote_total: t.quote,
-        cost_estimate_total: t.estimate,
-        cost_actual_total: t.actual,
-        margin_rate: t.marginRate,
-        margin_alert: t.quote > 0 && t.marginRate !== null && t.marginRate < threshold,
-      };
-      return repo_('projects').updateMany({ [projectId]: patch }, actor)[0];
+      prefetch_(MARGIN_TABLES_.concat(['expense_claims']));
+      const patches = {};
+      projectIds.forEach(id => {
+        const patch = this.marginPatch_(id);
+        if (patch) patches[id] = patch;
+      });
+      return repo_('projects').updateMany(patches, actor);
     });
+  },
+
+  marginPatch_(projectId) {
+    const project = repo_('projects').findById(projectId);
+    if (!project) return null;
+    const t = computeMargin_(
+      repo_('budget_lines').findWhere(l => l.project_id === projectId),
+      repo_('project_changes').findWhere(c => c.project_id === projectId),
+      countedExpenses_(projectId),
+      laborCostOf_(projectId)).totals;
+    const threshold = project.margin_threshold !== null && project.margin_threshold !== undefined
+      ? Number(project.margin_threshold) : Number(setting_('margin_threshold'));
+    return {
+      quote_total: t.quote,
+      cost_estimate_total: t.estimate,
+      cost_actual_total: t.actual,
+      margin_rate: t.marginRate,
+      margin_alert: t.quote > 0 && t.marginRate !== null && t.marginRate < threshold,
+    };
   },
 
   /**
@@ -354,11 +372,13 @@ function computeMargin_(lines, changes, expenses, labor) {
   };
 }
 
+const LINE_OPTION_TABLES_ = ['projects', 'budget_lines', 'project_changes', 'expense_claims', 'attendance', 'dispatch_assignments', 'settings'];
+
 function budgetRoutes_() {
   return {
     'budget.categories': { roles: INTERNAL_ROLES_, handler: () => BUDGET_CATEGORIES },
     // 請款時選「對沖哪一筆成本」用：同仁都看得到科目名稱；PM 與財務角色另外看得到預估、已用、剩餘。
-    'budget.lineOptions': { roles: INTERNAL_ROLES_, handler: (p, ctx) => {
+    'budget.lineOptions': { roles: INTERNAL_ROLES_, prefetch: LINE_OPTION_TABLES_, resultCache: { tables: LINE_OPTION_TABLES_ }, handler: (p, ctx) => {
       const id = requireString_(p, 'project_id');
       const project = repo_('projects').findById(id);
       if (!project) throw new AppError(ERROR_CODES.NOT_FOUND, '找不到專案');

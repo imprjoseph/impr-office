@@ -21,7 +21,7 @@ const freshUntil = new Map<string, number>();
 // 已經送出、還沒回來的請求：滑過專案就先開始載入，點進去時接著等同一個請求，不重送
 const inflight = new Map<string, Promise<unknown>>();
 // 固定選項（階段、類型、預算科目）：使用中不會變，拿過一次就不再重抓
-const STATIC_ACTIONS = new Set(["project.options", "project.types", "budget.categories"]);
+const STATIC_ACTIONS = new Set(["project.options", "project.types", "budget.categories", "expense.options"]);
 
 /**
  * 下次開站先顯示上次的畫面：首頁、專案列表、最近開過的專案、固定選項存在這台裝置（localStorage），
@@ -110,6 +110,13 @@ export function preload(action: string, payload?: Record<string, unknown>) {
   fetchOnce(action, payload, memoKey).then(d => { freshUntil.set(memoKey, Date.now() + 10000); return d; }).catch(() => undefined);
 }
 
+/** 有上次的結果就先給，再給最新的（給不適合用 useLoad 的地方，例如選了專案才要抓科目）。 */
+export function loadThen<T>(action: string, payload: Record<string, unknown>, use: (d: T) => void) {
+  const memoKey = action + "|" + JSON.stringify(payload);
+  if (loadMemo.has(memoKey)) use(loadMemo.get(memoKey) as T);
+  fetchOnce<T>(action, payload, memoKey).then(use).catch(() => undefined);
+}
+
 function fetchOnce<T>(action: string, payload: Record<string, unknown> | undefined, memoKey: string, reuse = true): Promise<T> {
   const running = inflight.get(memoKey);
   if (running && reuse) return running as Promise<T>;
@@ -129,33 +136,38 @@ export function useLoad<T>(action: string | null, payload?: Record<string, unkno
   const [data, setData] = useState<T | null>(() => (action && loadMemo.has(memoKey) ? loadMemo.get(memoKey) as T : null));
   const [error, setError] = useState<string>("");
   const [loading, setLoading] = useState(false);
+  // 畫面上的資料屬於哪個請求：切換分頁或月份時，新的還沒回來前 stale 為 true；晚到的舊請求不會蓋掉新的
+  const wantKey = useRef(memoKey);
+  wantKey.current = memoKey;
+  const dataKey = useRef(memoKey);
+  const show = (d: T) => { dataKey.current = memoKey; setData(d); };
   // reuse：第一次載入可以接著等「預先載入」已送出的請求；存檔後的重新載入一定重抓
   const load = useCallback(async (reuse: boolean) => {
     if (!action) return;
-    if (loadMemo.has(memoKey)) setData(loadMemo.get(memoKey) as T);
+    if (loadMemo.has(memoKey)) show(loadMemo.get(memoKey) as T);
     setLoading(true);
     setError("");
     try {
       const d = await fetchOnce<T>(action, payload, memoKey, reuse);
-      setData(d);
+      if (wantKey.current === memoKey) show(d);
     } catch (e) {
-      setError((e as Error).message);
+      if (wantKey.current === memoKey) setError((e as Error).message);
     } finally {
-      setLoading(false);
+      if (wantKey.current === memoKey) setLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [action, key, ...deps]);
   const reload = useCallback(() => load(false), [load]);
   // 第一次載入：剛從 session.boot 拿到的就直接用（存檔後呼叫 reload 一定重抓）
   useEffect(() => {
-    if (action && loadMemo.has(memoKey) && ((freshUntil.get(memoKey) || 0) > Date.now() || STATIC_ACTIONS.has(action))) { setData(loadMemo.get(memoKey) as T); return; }
+    if (action && loadMemo.has(memoKey) && ((freshUntil.get(memoKey) || 0) > Date.now() || STATIC_ACTIONS.has(action))) { show(loadMemo.get(memoKey) as T); setLoading(false); setError(""); return; }
     const wait = bootWait;
     if (action && wait && wait.keys.has(memoKey)) {
       let alive = true;
       setLoading(true);
       wait.promise.then(() => {
         if (!alive) return;
-        if ((freshUntil.get(memoKey) || 0) > Date.now() && loadMemo.has(memoKey)) { setData(loadMemo.get(memoKey) as T); setLoading(false); }
+        if ((freshUntil.get(memoKey) || 0) > Date.now() && loadMemo.has(memoKey)) { show(loadMemo.get(memoKey) as T); setLoading(false); }
         else load(true);
       });
       return () => { alive = false; };
@@ -165,14 +177,14 @@ export function useLoad<T>(action: string | null, payload?: Record<string, unkno
   /** 只改畫面上的資料（連同暫存），不連後端：存檔時先顯示、不必等重新載入。 */
   const mutate = useCallback((fn: (d: T) => T) => {
     setData(d => {
-      if (d === null) return d;
+      if (d === null || dataKey.current !== memoKey) return d;
       const next = fn(d);
       if (action && !NO_MEMO.test(action)) remember(memoKey, next);
       return next;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [action, key]);
-  return { data, error, loading, reload, setData, mutate };
+  return { data, error, loading, reload, setData, mutate, stale: data !== null && dataKey.current !== memoKey };
 }
 
 /**
@@ -223,7 +235,8 @@ export function useListSave(list: { mutate: (fn: (d: any[]) => any[]) => void; r
       listRef.current.mutate(rows => {
         const has = rows.some(r => r.id === tempId);
         if (!saved) return rows.map(r => (r.id === tempId ? { ...r, _pending: false } : r));
-        return has ? rows.map(r => (r.id === tempId ? { ...r, ...saved, _pending: false } : r)) : [saved, ...rows];
+        if (has) return rows.map(r => (r.id === tempId ? { ...r, ...saved, _pending: false } : r));
+        return before ? rows : [saved, ...rows]; // 修改的那筆不在目前清單（已切到別的分頁）就不要硬塞進去
       });
       if (opts.ok) toast(opts.ok);
       opts.onSaved && opts.onSaved(saved);
