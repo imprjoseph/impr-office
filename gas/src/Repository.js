@@ -32,7 +32,7 @@ function resetRepositories_() {
  * 請求內的記憶不清快取（CacheService 由寫入時清）。
  */
 function forgetReads_() {
-  Object.keys(repositories_).forEach(k => { repositories_[k].memo_ = null; });
+  Object.keys(repositories_).forEach(k => { repositories_[k].memo_ = null; repositories_[k].header_ = null; });
 }
 
 /**
@@ -125,12 +125,14 @@ class SheetRepository {
     this.def = def;
     this.columns = tableColumns_(def);
     this.memo_ = null;
+    this.header_ = null; // 這次直接從試算表讀到的表頭；鎖內新增時沿用，不必再讀一次
   }
 
   /** 收下一次讀回的整張表（prefetch_ 用）。 */
   acceptValues_(values) {
     if (!values.length) return;
     this.memo_ = this.recordsFrom_(values, true);
+    this.header_ = values[0].slice();
     if (this.def.cache) this.cachePut_(this.memo_);
   }
 
@@ -184,8 +186,11 @@ class SheetRepository {
     this.assertWritable_(actor);
     if (!list.length) return [];
     const sheet = this.sheet_();
-    const lastColumn = sheet.getLastColumn();
-    const header = lastColumn ? sheet.getRange(1, 1, 1, lastColumn).getValues()[0] : [];
+    let header = this.header_;
+    if (!header) {
+      const lastColumn = sheet.getLastColumn();
+      header = lastColumn ? sheet.getRange(1, 1, 1, lastColumn).getValues()[0] : [];
+    }
     const index = this.indexHeader_(header);
     const now = nowIso_();
 
@@ -330,7 +335,9 @@ class SheetRepository {
       const cached = this.cacheGet_();
       if (cached) return (this.memo_ = cached);
     }
-    const records = this.recordsFrom_(this.sheet_().getDataRange().getValues(), false);
+    const values = this.sheet_().getDataRange().getValues();
+    const records = this.recordsFrom_(values, false);
+    this.header_ = values[0].slice();
     // 同一請求內重複讀同一張表只讀一次。寫入會清掉；進入 script lock 也會清（forgetReads_），
     // 所以檔期、預算這類要在鎖內判斷的，一定拿到最新值。
     this.memo_ = records;
@@ -468,6 +475,7 @@ class SheetRepository {
 
   invalidate_() {
     this.memo_ = null;
+    this.header_ = null;
     noteTableWrite_(this.tableName);
     if (this.def.cache) CacheService.getScriptCache().remove(this.cacheKey_());
   }

@@ -97,4 +97,56 @@ module.exports = (test, { assert }) => {
     // 派遣人員拿不到
     assert.throws(() => call('pt1', 'attendance.page', { month: '2026-11' }), e => /權限/.test(e.message));
   });
+
+  test('[打卡] 鎖內只整批讀一次、出勤表只寫一次；旗標跟著同一次寫入；重送不算失敗', env => {
+    const { app, call } = env;
+    call('boss', 'people.sync');
+    const office = { ip: '1.2.3.4', device_key: 'desk-1' };
+    app.withScriptLock_(() => {
+      app.repo_('devices').insert({ device_key: 'desk-1', name: '櫃台桌機', active: true }, 'boss');
+      const s = app.repo_('settings').findAll().find(x => x.key === 'office_ips');
+      app.repo_('settings').updateMany({ [s.id]: { value: '1.2.3.4' } }, 'boss');
+    });
+    const local = hm => Date.parse('2026-11-18T' + hm + ':00Z');
+    app.setNowForTest_('2026-11-18T09:40:00Z');
+    call('hazel', 'attendance.punch', Object.assign({ punch: 'IN' }, office)); // 暖快取
+    reset(env);
+    const at = local('09:39');
+    const r = call('amy', 'attendance.punch', Object.assign({ punch: 'IN', client_at: at }, office));
+    assert.strictEqual(env.sheetsApiCalls, 1);
+    assert.strictEqual(reads(env), 0, '新增打卡不該再逐表讀');
+    assert.strictEqual(r.record.flag, 'LATE');
+    assert.strictEqual(r.reload, false);
+    const stored = () => call('amy', 'attendance.mine', { month: '2026-11' }).attendance;
+    assert.strictEqual(JSON.stringify(stored()), JSON.stringify([r.record]), '回傳的那筆就是存進去的');
+    // 回覆沒送達，前端用同一個時間重送
+    const again = call('amy', 'attendance.punch', Object.assign({ punch: 'IN', client_at: at }, office));
+    assert.strictEqual(again.record.id, r.record.id);
+    assert.strictEqual(stored().length, 1);
+    app.setNowForTest_('2026-11-18T17:00:00Z');
+    const o1 = call('amy', 'attendance.punch', Object.assign({ punch: 'OUT' }, office));
+    assert.strictEqual(o1.record.flag, 'EARLY');
+    app.setNowForTest_('2026-11-18T20:30:00Z');
+    const o2 = call('amy', 'attendance.punch', Object.assign({ punch: 'OUT' }, office));
+    assert.strictEqual(o2.record.id, o1.record.id);
+    assert.strictEqual(o2.record.flag, 'UNAPPROVED_OT');
+    assert.ok(o2.record.over_min > 0);
+    assert.strictEqual(stored().length, 2);
+  });
+
+  test('[打卡] 先有下班卡才補上班卡：下班卡的旗標跟著重算，並請前端重新載入', env => {
+    const { app, call } = env;
+    call('boss', 'people.sync');
+    const trip = { ip: '9.9.9.9', location: '南港展覽館', reason: '活動現場' };
+    app.setNowForTest_('2026-11-18T19:00:00Z');
+    const out = call('amy', 'attendance.punch', Object.assign({ punch: 'OUT' }, trip));
+    app.setNowForTest_('2026-11-18T19:05:00Z');
+    const inn = call('amy', 'attendance.punch', Object.assign({ punch: 'IN' }, trip));
+    const rows = call('amy', 'attendance.mine', { month: '2026-11' }).attendance;
+    const o = rows.find(x => x.id === out.record.id);
+    assert.strictEqual(inn.reload, String(o.flag) !== String(out.record.flag) || o.over_min !== out.record.over_min);
+    const day = app.evalDay_({ date: '2026-11-18', inTime: '19:05:00', outTime: '19:00:00', s: app.workSettings_(), hol: {} });
+    assert.strictEqual(String(o.flag || ''), [...day.outFlags].join(','));
+    assert.strictEqual(o.over_min, day.overMin);
+  });
 };

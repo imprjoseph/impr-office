@@ -46,6 +46,7 @@ const AttendanceService = {
    */
   punch(input, ctx) {
     const n = nowParts_(punchMoment_(input.client_at));
+    prefetch_(['settings', 'devices']);
     const mode = judgeMode_(input.device_key, input.ip);
     const rec = {
       account: ctx.account, work_date: n.date, punch: input.punch, punch_time: n.time, mode,
@@ -54,19 +55,33 @@ const AttendanceService = {
     if (input.punch !== PUNCH.IN && input.punch !== PUNCH.OUT) throw new AppError(ERROR_CODES.VALIDATION, '請選擇上班或下班');
     if (mode === PUNCH_MODES_.TRIP) Object.assign(rec, tripFields_(input));
     return withScriptLock_(() => {
+      // 上班尖峰大家同時打卡、一個一個排隊拿鎖，所以鎖內只讀一次、寫一次：
+      // 先在記憶體算好遲到早退，連同打卡一起寫入，不必寫完再重讀、再補旗標。
+      prefetch_(['attendance', 'leaves', 'overtime', 'settings', 'holidays']);
       const repo = repo_('attendance');
-      const exist = repo.findWhere(r => r.account === ctx.account && r.work_date === n.date && r.punch === input.punch)[0];
+      const dayAtt = repo.findWhere(r => r.account === ctx.account && r.work_date === n.date);
+      const exist = dayAtt.find(r => r.punch === input.punch);
+      const others = dayAtt.filter(r => r.punch !== input.punch);
+      const ots = approvedOvertime_(ctx.account, n.date);
+      const day = evalAccountDay_(ctx.account, n.date, others.concat(rec), ots);
+      const flags = (input.punch === PUNCH.IN ? day.inFlags : day.outFlags).map(f => FLAG_LABELS[f]);
+      // 同一次打卡的重送（上次已存檔但回覆沒送達）：當作成功，不要跟同仁說打卡失敗
+      if (exist && input.punch === PUNCH.IN && input.client_at && exist.punch_time === n.time) {
+        return { record: exist, flags, dueOut: day.dueOut, overMin: day.overMin, reload: false };
+      }
       let saved;
       if (exist && input.punch === PUNCH.IN) throw new AppError(ERROR_CODES.VALIDATION, '今天已在 ' + exist.punch_time.slice(0, 5) + ' 打過上班卡');
+      rec.flag = (input.punch === PUNCH.IN ? day.inFlags : day.outFlags).join(',') || null;
+      if (input.punch === PUNCH.OUT) rec.over_min = day.overMin;
       if (exist) {
         audit_(ctx, 'attendance.overwrite', 'attendance', exist.id, { old: exist.punch_time, oldMode: exist.mode });
         saved = repo.updateMany({ [exist.id]: rec }, ctx.account)[0];
       } else {
         saved = repo.insert(rec, ctx.account);
       }
-      const day = recalcDay_(ctx.account, n.date, ctx.account);
-      const flags = input.punch === PUNCH.IN ? day.inFlags : day.outFlags;
-      return { record: saved, flags: flags.map(f => FLAG_LABELS[f]), dueOut: day.dueOut, overMin: day.overMin };
+      // reload：另一張卡或加班時數也跟著變了，前端要重新載入；否則只要把這筆放上畫面
+      const reload = writeDayResults_(others, ots, day, others.concat(rec).some(r => r.punch === PUNCH.OUT), ctx.account);
+      return { record: saved, flags, dueOut: day.dueOut, overMin: day.overMin, reload };
     });
   },
 
@@ -341,20 +356,39 @@ function holidayMap_() {
 /** 依當天實際紀錄重算旗標、超時分鐘與加班時數並寫回。呼叫端持有 lock。 */
 function recalcDay_(account, date, actor) {
   const att = repo_('attendance').findWhere(r => r.account === account && r.work_date === date);
+  const ots = approvedOvertime_(account, date);
+  const res = evalAccountDay_(account, date, att, ots);
+  writeDayResults_(att, ots, res, att.some(r => r.punch === PUNCH.OUT), actor);
+  return res;
+}
+
+function approvedOvertime_(account, date) {
+  return repo_('overtime').findWhere(o => o.account === account && o.work_date === date && o.status === REVIEW_STATUS.APPROVED);
+}
+
+/** 用這幾筆打卡（可以含還沒寫入的）加上假單、設定、假日，判定當天結果；不寫入。 */
+function evalAccountDay_(account, date, att, ots) {
   const inR = att.find(r => r.punch === PUNCH.IN);
   const outR = att.find(r => r.punch === PUNCH.OUT);
-  const ots = repo_('overtime').findWhere(o => o.account === account && o.work_date === date && o.status === REVIEW_STATUS.APPROVED);
   const leaves = repo_('leaves').findWhere(l => l.account === account && l.status === REVIEW_STATUS.APPROVED)
     .map(l => leaveSpanOn_(l, date)).filter(Boolean);
-  const res = evalDay_({ date, inTime: inR && inR.punch_time, outTime: outR && outR.punch_time, ots, s: workSettings_(), hol: holidayMap_(), leaves });
+  return evalDay_({ date, inTime: inR && inR.punch_time, outTime: outR && outR.punch_time, ots, s: workSettings_(), hol: holidayMap_(), leaves });
+}
+
+/** 把判定結果寫回已存在的打卡與加班單，只寫有變的。回傳有沒有寫入。 */
+function writeDayResults_(att, ots, res, hasOut, actor) {
+  const inR = att.find(r => r.punch === PUNCH.IN);
+  const outR = att.find(r => r.punch === PUNCH.OUT);
   const attPatch = {};
   if (inR && String(inR.flag || '') !== res.inFlags.join(',')) attPatch[inR.id] = { flag: res.inFlags.join(',') || null };
-  if (outR) attPatch[outR.id] = { flag: res.outFlags.join(',') || null, over_min: res.overMin };
+  if (outR && (String(outR.flag || '') !== res.outFlags.join(',') || Number(outR.over_min || 0) !== res.overMin)) {
+    attPatch[outR.id] = { flag: res.outFlags.join(',') || null, over_min: res.overMin };
+  }
   repo_('attendance').updateMany(attPatch, actor);
   const otPatch = {};
   ots.forEach(o => { if (Number(o.actual_hours || 0) !== (res.otHours[o.id] || 0)) otPatch[o.id] = { actual_hours: res.otHours[o.id] || 0 }; });
-  if (outR) repo_('overtime').updateMany(otPatch, actor);
-  return res;
+  if (hasOut) repo_('overtime').updateMany(otPatch, actor);
+  return Object.keys(attPatch).length > 0 || (hasOut && Object.keys(otPatch).length > 0);
 }
 
 /**

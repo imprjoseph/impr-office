@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, call } from "../api";
+import { locate, locateSoon } from "../geo";
 import { lookupIp, recentIp } from "../ip";
 import { Badge, Loading, Modal, Page, RecordForm, Table, Tabs, useAction, useLoad, useLookups, useToast } from "../ui";
 
@@ -75,6 +76,16 @@ export function Mine({ api = "attendance." }: { api?: string }) {
   const inflight = useRef<Record<string, boolean>>({});
   const reloadRef = useRef(reload);
   reloadRef.current = reload;
+  // 打卡存檔後把後端回傳的那筆直接放上畫面，不必整頁重抓；另一張卡或加班時數也變了、或頁面正在載入（可能帶回舊資料）才重抓
+  const showSaved = (rec: any, again: boolean) => {
+    if (!page.data || page.loading || again || rec.work_date.slice(0, 7) !== month) { reload(); return; }
+    page.mutate((d: any) => ({ ...d, mine: { ...d.mine, attendance: d.mine.attendance.filter((a: any) => a.id !== rec.id).concat(rec)
+      .sort((a: any, b: any) => (a.work_date < b.work_date ? -1 : a.work_date > b.work_date ? 1 : 0)) } }));
+  };
+  const showSavedRef = useRef(showSaved);
+  showSavedRef.current = showSaved;
+  // 出差表單一打開就先定位，填完送出時不必再等
+  useEffect(() => { if (trip) locate(); }, [trip]);
   const drop = (qid: string) => {
     writeQueue(readQueue().filter(x => x.qid !== qid));
     setQueue(readQueue().filter(x => x.account === lk.me.account));
@@ -84,11 +95,11 @@ export function Mine({ api = "attendance." }: { api?: string }) {
     inflight.current[q.qid] = true;
     try {
       const r = await call<any>("attendance.punch", Object.assign({}, q.extra || {}, { punch: q.punch, ip: q.ip || ipRef.current, device_key: q.device_key, client_at: q.client_at }));
+      showSavedRef.current(r.record, r.reload !== false);
       drop(q.qid);
       setDone(d => d && (q.punch === "IN" ? "上班" : "下班") + "打卡 " + r.record.punch_time.slice(0, 5) + (r.record.mode === "TRIP" ? "（出差，待主管確認）" : ""));
       const label = (q.punch === "IN" ? "上班" : "下班") + "打卡已存檔 " + r.record.punch_time.slice(0, 5);
       if (r.flags.length) toast(label + "・" + r.flags.join("、"), "err"); else toast(label + (r.record.mode === "TRIP" ? "（出差，待主管確認）" : ""));
-      reloadRef.current();
     } catch (e) {
       const err = e as ApiError;
       if (RETRY_CODES.includes(err.code)) return; // 留在清單裡，稍後自動重送
@@ -128,7 +139,7 @@ export function Mine({ api = "attendance." }: { api?: string }) {
     send(q);
   };
   const tripSubmit = async (v: any) => {
-    const geo = await new Promise<any>(res => navigator.geolocation ? navigator.geolocation.getCurrentPosition(p => res({ lat: p.coords.latitude, lng: p.coords.longitude }), () => res({}), { timeout: 8000 }) : res({}));
+    const geo = await locateSoon();
     punch(trip as "IN" | "OUT", Object.assign({}, v, geo), tripAt && Date.now() - tripAt < 5 * 60e3 ? tripAt : undefined);
   };
   const apply = async (kind: string, v: any) => {

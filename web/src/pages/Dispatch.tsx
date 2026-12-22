@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { call } from "../api";
+import { locateSoon, warmLocation } from "../geo";
 import { Badge, Loading, Modal, Page, RecordForm, Table, Tabs, money, shortDate, useAction, useLoad, useLookups } from "../ui";
 import { Mine as MyAttendance } from "./Attendance";
 
@@ -72,14 +73,22 @@ export function Dispatch() {
 
 /** 派遣人員自己的頁面：今天的排班、打卡、工作回報、問題回報、請假。 */
 export function DispatchMe() {
-  const { data, error, loading, reload } = useLoad<any>("dispatch.mine");
+  const { data, error, loading, reload, mutate } = useLoad<any>("dispatch.mine");
   const [tab, setTab] = useState("today");
   const [form, setForm] = useState<string | null>(null);
   const { busy, run } = useAction();
+  const [punching, setPunching] = useState("");
+  useEffect(() => { warmLocation(); }, []);
+  // 按下就顯示「打卡中」並鎖住按鈕（含等定位的時間）；成功後直接放上畫面，不必整頁重抓
   const punch = async (p: string) => {
-    const geo = await new Promise<any>(res => navigator.geolocation ? navigator.geolocation.getCurrentPosition(x => res({ lat: x.coords.latitude, lng: x.coords.longitude }), () => res({}), { timeout: 8000 }) : res({}));
-    const r = await run(() => call<any>("dispatch.punch", Object.assign({ punch: p }, geo)), (p === "IN" ? "上班" : "下班") + "打卡成功");
-    if (r) reload();
+    if (punching) return;
+    setPunching(p);
+    try {
+      const geo = await locateSoon();
+      const r = await run(() => call<any>("dispatch.punch", Object.assign({ punch: p }, geo)), (p === "IN" ? "上班" : "下班") + "打卡成功");
+      if (r) mutate((d: any) => ({ ...d, punches: d.punches.filter((x: any) => x.id !== r.id).concat(r) }));
+      if (r && loading) reload();
+    } finally { setPunching(""); }
   };
   const submit = async (kind: string, v: any) => {
     const r = await run(() => call(kind === "report" ? "dispatch.report" : "dispatch.raiseIssue", { record: Object.assign({ project_id: data?.todayAssignment?.project_id || null }, v) }), "已送出");
@@ -96,8 +105,8 @@ export function DispatchMe() {
           <div>{a ? <><b>{a.project_name}</b><p className="muted">{a.venue || "地點請洽負責同仁"}・{a.role || ""}</p></> : <b>今天沒有排班</b>}
             <p className="muted">上班 {t("IN")}・下班 {t("OUT")}</p></div>
           <div className="punch-btns">
-            <button className="btn primary big" disabled={busy || !a} onClick={() => punch("IN")}>上班打卡</button>
-            <button className="btn big" disabled={busy || !a} onClick={() => punch("OUT")}>下班打卡</button>
+            <button className="btn primary big" disabled={busy || !!punching || !a} onClick={() => punch("IN")}>{punching === "IN" ? "打卡中…" : "上班打卡"}</button>
+            <button className="btn big" disabled={busy || !!punching || !a} onClick={() => punch("OUT")}>{punching === "OUT" ? "打卡中…" : "下班打卡"}</button>
           </div>
         </div>
         <div className="toolbar"><button className="btn" onClick={() => setForm("report")}>工作回報</button><button className="btn" onClick={() => setForm("issue")}>問題回報</button></div>

@@ -74,6 +74,9 @@ const DispatchService = {
     if (input.punch !== PUNCH.IN && input.punch !== PUNCH.OUT) throw new AppError(ERROR_CODES.VALIDATION, '請選擇上班或下班');
     const n = nowParts_();
     return withScriptLock_(() => {
+      // 鎖內要用的表一次讀回；下班卡還要重算專案人力成本
+      prefetch_(['dispatch_assignments', 'attendance'].concat(input.punch === PUNCH.OUT
+        ? ['projects', 'budget_lines', 'project_changes', 'expense_claims', 'settings'] : []));
       const a = repo_('dispatch_assignments').findWhere(x => x.account === ctx.account && x.status === ASSIGNMENT_STATUS.ACTIVE &&
         x.start_date <= n.date && n.date <= x.end_date)[0];
       if (!a) throw new AppError(ERROR_CODES.VALIDATION, '今天沒有你的派遣排班，請聯絡負責的同仁');
