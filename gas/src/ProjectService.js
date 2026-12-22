@@ -265,6 +265,9 @@ const TaskService = {
 const MEETING_FIELDS_ = ['project_id', 'title', 'meeting_date', 'attendees', 'notes', 'meeting_type', 'location', 'summary', 'decisions', 'next_meeting_date'];
 const MEETING_TYPES = ['內部會議', '客戶會議', '廠商會議', '進度會議', '場勘', '其他'];
 
+// 會議頁用到的表：一次讀回；結果暫存依這些表的版本判斷要不要重算
+const MEETING_TABLES_ = ['meetings', 'project_tasks', 'projects', 'settings'];
+
 const MeetingService = {
   /** 會議彙整：每場附上專案名稱與待辦統計（待辦就是帶 meeting_id 的專案工作）。 */
   list() {
@@ -333,6 +336,7 @@ const MeetingService = {
   /** 會後追加待辦。 */
   addTasks(meetingId, tasks, ctx) {
     return withScriptLock_(() => {
+      prefetch_(['meetings', 'project_tasks']);
       const m = repo_('meetings').findById(meetingId);
       if (!m) throw new AppError(ERROR_CODES.NOT_FOUND, '找不到這場會議');
       if (!tasks.length) throw new AppError(ERROR_CODES.VALIDATION, '請至少填一項待辦');
@@ -351,6 +355,7 @@ const MeetingService = {
    */
   createWithTasks(meeting, tasks, ctx) {
     return withScriptLock_(() => {
+      prefetch_(MEETING_TABLES_);
       if (meeting.project_id && !repo_('projects').findById(meeting.project_id)) throw new AppError(ERROR_CODES.NOT_FOUND, '找不到專案');
       if (meeting.meeting_type && MEETING_TYPES.indexOf(meeting.meeting_type) === -1) throw new AppError(ERROR_CODES.VALIDATION, '會議類型不正確');
       tasks.forEach((t, i) => {
@@ -557,10 +562,10 @@ function projectRoutes_() {
     'meeting.create': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
       MeetingService.createWithTasks(pickAllowed_(p.meeting || {}, MEETING_FIELDS_, '會議'),
         requireArray_(p, 'tasks').map((t, i) => pickAllowed_(t, TASK_FIELDS_.concat(['project_id']), '第 ' + (i + 1) + ' 筆待辦')), ctx) },
-    'meeting.list': { roles: INTERNAL_ROLES_, prefetch: ['meetings', 'project_tasks', 'projects'], handler: () => MeetingService.list() },
+    'meeting.list': { roles: INTERNAL_ROLES_, prefetch: MEETING_TABLES_, resultCache: { tables: MEETING_TABLES_ }, handler: () => MeetingService.list() },
     'meeting.types': { roles: INTERNAL_ROLES_, handler: () => MEETING_TYPES },
-    'meeting.get': { roles: INTERNAL_ROLES_, handler: p => MeetingService.get(requireString_(p, 'id')) },
-    'meeting.actionItems': { roles: INTERNAL_ROLES_, handler: p => MeetingService.actionItems(p.includeDone === true) },
+    'meeting.get': { roles: INTERNAL_ROLES_, prefetch: MEETING_TABLES_, resultCache: { tables: MEETING_TABLES_ }, handler: p => MeetingService.get(requireString_(p, 'id')) },
+    'meeting.actionItems': { roles: INTERNAL_ROLES_, prefetch: MEETING_TABLES_, resultCache: { tables: MEETING_TABLES_ }, handler: p => MeetingService.actionItems(p.includeDone === true) },
     'meeting.update': { roles: INTERNAL_ROLES_, handler: (p, ctx) => {
       const a = updateArgs_(p, MEETING_FIELDS_, '會議');
       return MeetingService.update(a.id, a.expected, a.patch, ctx);

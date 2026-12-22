@@ -30,12 +30,15 @@ export default function People() {
     ls.save(before, before ? v : { kind: "正職", source: "manual", ...v }, () => before
       ? call("people.update", { id: before.id, expectedUpdatedAt: before.updated_at, patch: v })
       : call("people.create", { record: v }),
-      { ok: "已儲存", quietReload: false, onSaved: () => lk.refresh(["people"]), onFail: d => { setDraft(d); setEditing(before); } });
+      { ok: "已儲存", quietReload: false, onSaved: rec => {
+        lk.refresh(["people"]);
+        if (rec?.restored) alert("「" + rec.name + "」以前在名單上，已經加回來，過去的紀錄也接得上。" + (rec.source === "manual" ? "" : "\n姓名、部門、主管以帳號中心為準。"));
+      }, onFail: d => { setDraft(d); setEditing(before); } });
   };
   const remove = () => {
     const before = editing;
     if (!before) return;
-    const note = before.source === "manual" ? "" : "\n\n這個人的帳號還在帳號中心；要停止他登入，請到帳號中心停用。之後同步也不會把他加回來。";
+    const note = before.source === "manual" ? "" : "\n\n這個人的帳號還在帳號中心；要停止他登入，請到帳號中心停用。之後同步也不會把他加回來；要加回來，用「新增人員」填帳號「" + before.account + "」。";
     if (!confirm("確定刪除「" + before.name + "」？過去的紀錄會保留。" + note)) return;
     close();
     ls.remove(before, () => call("people.delete", { id: before.id, expectedUpdatedAt: before.updated_at }), { ok: "已刪除", onDone: () => lk.refresh(["people"]) });
@@ -44,7 +47,7 @@ export default function People() {
   const fields: Field[] = [
     ...(manual ? [
       { name: "name", label: "姓名", required: true } as Field,
-      { name: "account", label: "帳號／識別碼（空白自動產生）", hint: "沒有帳號中心帳號的人，不能登入系統" } as Field,
+      { name: "account", label: "帳號／識別碼（空白自動產生）",  hint: "沒有帳號中心帳號的人，不能登入系統。以前刪除過的人，填原本的帳號就會加回來" } as Field,
       { name: "kind", label: "類型", type: "select", options: ["正職", "派遣"], required: true } as Field,
       { name: "dept", label: "部門" } as Field,
       { name: "manager_account", label: "主管", type: "select", options: [["", "（無）"], ...managers.map(p => [p.account, p.name] as [string, string])] } as Field,
@@ -77,7 +80,7 @@ export default function People() {
       {editing !== undefined && (
         <Modal title={editing ? editing.name : "新增人員"} onClose={close}>
           {editing && !manual && <p className="muted small">姓名、帳號、部門、主管、類型來自帳號中心（{editing.account}・{editing.dept || "無部門"}・主管 {lk.nameOf(editing.manager_account) || "無"}），要改請到帳號中心，再按「從帳號中心同步」。</p>}
-          {isNew && <p className="muted small">有帳號中心帳號的同仁不用在這裡新增，按「從帳號中心同步」就會出現。</p>}
+          {isNew && <p className="muted small">有帳號中心帳號的同仁不用在這裡新增，按「從帳號中心同步」就會出現。要讓新同仁能登入，請管理員先在帳號中心開帳號，再回來同步。</p>}
           <RecordForm key={(editing ? editing.id : "new") + (draft ? "-draft" : "")} initial={editing || undefined} seed={draft ? { ...(editing || { kind: "正職" }), ...draft } : (isNew ? { kind: "正職" } : undefined)}
             onSubmit={save} onCancel={close} fields={fields}
             extra={editing && <button type="button" className="btn danger-link" onClick={remove}>刪除這個人</button>} />

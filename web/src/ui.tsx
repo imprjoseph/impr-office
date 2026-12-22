@@ -21,7 +21,7 @@ const freshUntil = new Map<string, number>();
 // 已經送出、還沒回來的請求：滑過專案就先開始載入，點進去時接著等同一個請求，不重送
 const inflight = new Map<string, Promise<unknown>>();
 // 固定選項（階段、類型、預算科目）：使用中不會變，拿過一次就不再重抓
-const STATIC_ACTIONS = new Set(["project.options", "project.types", "budget.categories", "expense.options"]);
+const STATIC_ACTIONS = new Set(["project.options", "project.types", "budget.categories", "expense.options", "meeting.types"]);
 
 /**
  * 下次開站先顯示上次的畫面：首頁、專案列表、最近開過的專案、固定選項存在這台裝置（localStorage），

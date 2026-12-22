@@ -41,15 +41,36 @@ const PeopleService = {
     return withScriptLock_(() => applyDirectory_(res.users || [], ctx.account));
   },
 
-  /** 手動新增：沒有帳號中心帳號的人。帳號（識別碼）不能和現有的人重複。 */
+  /**
+   * 手動新增：沒有帳號中心帳號的人。帳號（識別碼）不能和現有的人重複。
+   * 同帳號的人以前刪除過或已停用時，把原本那筆加回來（過去的紀錄才接得上），不另建一筆。
+   */
   create(data, ctx) {
     return withScriptLock_(() => {
       const rec = normalizePerson_(data);
       if (!rec.name) throw new AppError(ERROR_CODES.VALIDATION, '請填姓名');
       if (!rec.account) rec.account = 'm-' + Utilities.getUuid().slice(0, 8);
+      const old = repo_('people').findAll({ includeDeleted: true }).find(p => p.account === rec.account);
+      if (old && (old.is_deleted || old.active === false)) return this.restore_(old, rec, ctx);
       assertPersonAccountFree_(rec.account, null);
       return repo_('people').insert(Object.assign({ kind: '正職' }, rec, { active: true, source: 'manual', office_role: null }), ctx.account);
     });
+  },
+
+  /**
+   * 加回刪除過或停用的人。在這裡刪除、帳號中心還有的人：姓名、部門等仍以帳號中心為準，只補這次填的人事欄位。
+   * 其他（手動新增的、帳號中心已停用的）：當成手動新增的人，用這次填的資料。呼叫端持有 lock。
+   */
+  restore_(old, rec, ctx) {
+    const repo = repo_('people');
+    const fromCenter = old.source !== 'manual' && old.active !== false;
+    const patch = { active: true };
+    Object.keys(rec).forEach(k => {
+      if (rec[k] === null || k === 'account') return;
+      if (!fromCenter || PEOPLE_FIELDS_.indexOf(k) !== -1) patch[k] = rec[k];
+    });
+    if (!fromCenter) Object.assign(patch, { source: 'manual', office_role: null });
+    return Object.assign(repo.restoreSnapshot(repo.readForWrite(old.id), patch, ctx.account), { restored: true });
   },
 
   /** 修改：人事欄位都能改；姓名、部門、主管等只有手動新增的人能在這裡改（帳號中心來的請到帳號中心改）。 */
@@ -91,7 +112,7 @@ function normalizePerson_(data) {
 
 function assertPersonAccountFree_(account, selfId) {
   const dupe = repo_('people').findAll({ includeDeleted: true }).find(p => p.account === account && p.id !== selfId);
-  if (dupe) throw new AppError(ERROR_CODES.VALIDATION, '帳號「' + account + '」已經有人用了（' + dupe.name + (dupe.is_deleted ? '，已刪除' : '') + '）');
+  if (dupe) throw new AppError(ERROR_CODES.VALIDATION, '帳號「' + account + '」已經有人用了（' + dupe.name + (dupe.is_deleted ? '，已刪除' : dupe.active === false ? '，已停用' : '') + '）');
 }
 
 function applyDirectory_(users, actor) {
@@ -115,6 +136,8 @@ function applyDirectory_(users, actor) {
     };
     const cur = existing[account];
     if (cur && cur.is_deleted) return; // 在這裡刪除過的人，同步不加回來
+    // 先手動新增、後來開了帳號的人：改成以帳號中心為準（不然一直顯示「無帳號」，停用也不會跟著停）
+    if (cur && cur.source === 'manual') fields.source = null;
     if (!cur) {
       inserts.push(Object.assign({ account }, fields));
     } else if (Object.keys(fields).some(k => String(cur[k] == null ? '' : cur[k]) !== String(fields[k] == null ? '' : fields[k]))) {

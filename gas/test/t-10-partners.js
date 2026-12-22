@@ -47,6 +47,36 @@ module.exports = (test, { assert }) => {
     assert.strictEqual(call('boss', 'people.list').some(p => p.id === m.id), false);
   });
 
+  test('[人員] 刪除或停用過的人可以用原帳號加回（同一筆）；先手動新增、後來開帳號的，同步後改以帳號中心為準', ({ app, call }) => {
+    call('boss', 'people.sync');
+    const m = call('mgr', 'people.create', { record: { name: '小陳', account: 'chen', phone: '0911' } });
+    call('mgr', 'people.delete', { id: m.id, expectedUpdatedAt: m.updated_at });
+    const back = call('mgr', 'people.create', { record: { name: '陳小明', account: 'CHEN', dept: '協力' } });
+    assert.strictEqual(back.id, m.id, '加回原本那筆，不另建');
+    assert.deepStrictEqual([back.name, back.dept, back.phone, back.restored], ['陳小明', '協力', '0911', true]);
+    assert.strictEqual(call('mgr', 'people.list').filter(p => p.account === 'chen').length, 1);
+    assert.throws(() => call('mgr', 'people.create', { record: { name: 'X', account: 'chen' } }), /已經有人用了/);
+    // 帳號中心來的：姓名以帳號中心為準，角色保留
+    const amy = app.PeopleService.byAccount('amy');
+    call('boss', 'people.delete', { id: amy.id, expectedUpdatedAt: amy.updated_at });
+    const amy2 = call('boss', 'people.create', { record: { name: '亂填', account: 'amy', region: '北部' } });
+    assert.deepStrictEqual([amy2.id, amy2.name, amy2.region, amy2.office_role, amy2.source], [amy.id, amy.name, '北部', amy.office_role, amy.source]);
+    // 帳號中心停用後手動加回：同步不再停用；之後帳號中心又有這個人，改回以帳號中心為準
+    const users = app.repo_('people').findAll().filter(p => p.source !== 'manual')
+      .map(p => ({ account: p.account, name: p.name, email: p.email, dept: p.dept, manager: p.manager_account, type: p.kind, role: p.office_role }));
+    const sync = list => app.withScriptLock_(() => app.applyDirectory_(list, 'boss'));
+    const others = users.filter(u => u.account !== 'amy');
+    sync(others);
+    assert.strictEqual(app.PeopleService.byAccount('amy').active, false);
+    assert.strictEqual(call('boss', 'people.create', { record: { name: 'Amy 兼職', account: 'amy' } }).source, 'manual');
+    sync(others);
+    assert.strictEqual(app.PeopleService.byAccount('amy').active, true);
+    sync(users);
+    const linked = app.PeopleService.byAccount('amy');
+    assert.deepStrictEqual([linked.source, linked.office_role, linked.name], [null, amy.office_role, amy.name]);
+    assert.strictEqual(sync(users).updated, 0, '沒變動就不重寫');
+  });
+
   test('[客戶] 新增、同名（忽略空白大小寫）擋下、統編格式與重複、樂觀鎖', ({ call }) => {
     const c = call('hazel', 'client.create', { record: { name: '數位發展部', tax_id: '12345678' } });
     assert.throws(() => call('amy', 'client.create', { record: { name: '數位 發展部' } }), e => /同名/.test(e.message));

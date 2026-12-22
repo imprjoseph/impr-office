@@ -250,6 +250,12 @@ class SheetRepository {
     return this.writeRow_(snapshot, { is_deleted: true }, actor);
   }
 
+  /** 把刪除過的那筆加回來（同時可改欄位）。 */
+  restoreSnapshot(snapshot, patch, actor) {
+    this.rejectSystemOrUnknownFields_(patch);
+    return this.writeRow_(snapshot, Object.assign({}, patch, { is_deleted: false }), actor);
+  }
+
   /**
    * 一次更新多筆：讀一次、寫一次。只給系統推導的彙總寫入用（例如供應商評分重算），
    * 不比對 expectedUpdatedAt；使用者發起的修改必須走 ServiceSupport 的樂觀鎖流程。

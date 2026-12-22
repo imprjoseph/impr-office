@@ -194,4 +194,24 @@ module.exports = (test, { assert }) => {
     });
     assert.deepStrictEqual([...app.officeIps_()], ['1.1.1.1', '2.2.2.2', '3.3.3.3', '4.4.4.4', '5.5.5.5']);
   });
+
+  test('[會議] 列表、內容、待辦第二次不讀表；改工作、會議、專案名稱後馬上是新的', env => {
+    const { call } = env;
+    call('boss', 'people.sync');
+    const { project } = call('hazel', 'project.create', { record: { name: '年會' } });
+    const r = call('hazel', 'meeting.create', { meeting: { project_id: project.id, title: '週會', meeting_date: '2026-11-20' }, tasks: [{ title: '訂場地', owner_account: 'amy' }] });
+    const all = () => [call('amy', 'meeting.list'), call('amy', 'meeting.get', { id: r.meeting.id }), call('amy', 'meeting.actionItems', { includeDone: false })];
+    const first = JSON.stringify(all());
+    reset(env);
+    assert.strictEqual(JSON.stringify(all()), first);
+    assert.strictEqual(env.sheetsApiCalls + reads(env), 0);
+    const t = r.tasks[0];
+    call('amy', 'task.update', { id: t.id, expectedUpdatedAt: t.updated_at, patch: { status: '已完成' } });
+    let [list, one, items] = all();
+    assert.deepStrictEqual([list[0].task_open, one.tasks[0].status, items.length], [0, '已完成', 0]);
+    call('hazel', 'meeting.update', { id: r.meeting.id, expectedUpdatedAt: r.meeting.updated_at, patch: { summary: '新摘要' } });
+    call('hazel', 'meeting.addTasks', { meeting_id: r.meeting.id, tasks: [{ title: '寄信' }] });
+    [list, one, items] = all();
+    assert.deepStrictEqual([list[0].summary, list[0].task_total, one.meeting.summary, items.length], ['新摘要', 2, '新摘要', 1]);
+  });
 };

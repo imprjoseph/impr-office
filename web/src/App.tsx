@@ -213,6 +213,7 @@ export default function App() {
         projects(); import("./pages/Expenses");
         // 請款清單先抓好（含匯款資料，只放記憶體、不存在裝置上）
         preload("expense.list", { scope: "mine" });
+        import("./pages/Meetings"); preload("meeting.list");
       });
       // 先查好對外 IP（打卡判斷辦公室用），進考勤頁就不必先等它
       idle(() => { if (!recentIp()) lookupIp().catch(() => undefined); });
