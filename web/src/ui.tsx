@@ -3,7 +3,7 @@
  * 各頁只描述欄位，增刪改查的畫面行為都在這裡，整個系統的操作方式才會一致。
  */
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { call, ApiError, getToken, Me } from "./api";
+import { call, ApiError, tokenAccount, Me } from "./api";
 import { readXlsx, SheetRows } from "./xlsx";
 
 // ---------- 格式 ----------
@@ -26,15 +26,15 @@ const STATIC_ACTIONS = new Set(["project.options", "project.types", "budget.cate
 /**
  * 下次開站先顯示上次的畫面：首頁、專案列表、最近開過的專案、固定選項存在這台裝置（localStorage），
  * 開站時立刻顯示，同時向後端重抓，回來後換成最新的。
- * - 和登入憑證綁在一起：換帳號、重新登入、登出、憑證過期都會整包作廢。
- * - 最多保留 24 小時；帳密類資料（credential.*）不在名單內，永遠不存。
+ * - 和帳號綁在一起：換帳號、登出、帳號停用都會整包作廢；憑證到期後要同一個人重新登入成功才會再顯示。
+ * - 最多保留 72 小時（跨週末後的早上仍可先顯示）；帳密類資料（credential.*）不在名單內，永遠不存。
  */
 const STORE_KEY = "impr_office_snapshot_v1";
-const STORE_MAX_AGE = 24 * 3600e3;
+const STORE_MAX_AGE = 72 * 3600e3;
 const STORE_MAX_CHARS = 1500000;
 const STORE_MAX_PROJECTS = 8;
 const persistable = (memoKey: string) => /^(session\.boot|dashboard\.me|project\.list|project\.get|survey\.get|attendance\.page)\|/.test(memoKey) || STATIC_ACTIONS.has(memoKey.split("|")[0]);
-const tokenTag = () => { const t = getToken(); return t ? t.slice(-24) : ""; };
+const tokenTag = tokenAccount;
 let storeTimer: number | undefined;
 let storeOrder: string[] = [];
 
@@ -82,6 +82,14 @@ export function restoreSnapshot<T>(): T | null {
   return (entries["session.boot|{}"] as T) || null;
 }
 
+/** 這台裝置有沒有這個帳號上次的畫面（登入前先看，決定登入時要不要順便帶開站資料）。 */
+export function hasSnapshot(account: string): boolean {
+  try {
+    const s = JSON.parse(localStorage.getItem(STORE_KEY) || "null");
+    return !!s && s.tag === account.trim().toLowerCase() && Date.now() - s.at <= STORE_MAX_AGE && !!s.entries["session.boot|{}"];
+  } catch { return false; }
+}
+
 export function forgetSnapshot() {
   window.clearTimeout(storeTimer);
   storeOrder = [];
@@ -97,10 +105,17 @@ export function primeLoad(action: string, payload: Record<string, unknown> | und
 
 // 開站請求（session.boot）還在路上時，它會帶回的那幾頁先顯示上次的資料，等它回來再換，不重複呼叫
 let bootWait: { promise: Promise<unknown>; keys: Set<string> } | null = null;
+// 先顯示上次畫面時，頁面會比外框早一步開始載入；先說好「開站請求馬上要送」，頁面才會等它、不自己再打一次
+let bootSoon: (() => void) | null = null;
+export function expectBoot(keys: string[]) {
+  bootWait = { promise: new Promise<void>(done => { bootSoon = done; }), keys: new Set(keys.filter(Boolean)) };
+}
 export function waitForBoot(promise: Promise<unknown>, keys: string[]) {
+  const soon = bootSoon;
+  bootSoon = null;
   const mine = { promise: promise.catch(() => undefined), keys: new Set(keys.filter(Boolean)) };
   bootWait = mine;
-  mine.promise.then(() => { if (bootWait === mine) bootWait = null; });
+  mine.promise.then(() => { if (soon) soon(); if (bootWait === mine) bootWait = null; });
 }
 
 /** 預先載入（例如滑鼠移到專案上）：點進去時直接用這個請求的結果。 */
@@ -274,7 +289,10 @@ export function SavingBadge({ pending }: { pending: number }) {
 }
 
 /** 登出或換帳號時清掉暫存，下一個人不會看到上一個人的資料。 */
-export function clearLoadMemo() { loadMemo.clear(); freshUntil.clear(); inflight.clear(); forgetSnapshot(); }
+export function clearLoadMemo(keepSnapshot = false) {
+  loadMemo.clear(); freshUntil.clear(); inflight.clear();
+  if (keepSnapshot) { window.clearTimeout(storeTimer); storeOrder = []; } else forgetSnapshot();
+}
 
 // ---------- 登入者與選單資料 ----------
 interface Lookups {
@@ -388,7 +406,7 @@ export function Tabs({ tabs, value, onChange }: { tabs: [string, string][]; valu
 
 export function Badge({ text, tone }: { text: string; tone?: string }) {
   const auto = /紅燈|已逾期|卡關|駁回|退回|已退回|rejected|lost/.test(text) ? "red"
-    : /黃燈|即將到期|待|久未更新|submitted|approved|preparing|evaluating/.test(text) ? "yellow"
+    : /黃燈|即將到期|待|部分付款|久未更新|submitted|approved|preparing|evaluating/.test(text) ? "yellow"
     : /綠燈|已完成|核准|已付款|已確認|won|paid|正常|已歸還|active/.test(text) ? "green" : "";
   return <span className={"badge " + (tone || auto)}>{text}</span>;
 }

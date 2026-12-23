@@ -114,4 +114,26 @@ module.exports = (test, { assert }) => {
     // 還沒合併時，轉送來的請求不能再轉回去
     assert.strictEqual(post(env, { action: 'auth', auth: { action: 'login' }, proxied: true }).ok, false);
   });
+
+  test('[帳號] 登入順便帶回開站資料：和自己開站一樣、不另外驗證；密碼錯、沒開通、轉送來的都不帶', env => {
+    const { call } = env;
+    const { login } = merged(env);
+    const t0 = login('boss', 'boss 123 ').data.token;
+    assert.strictEqual(login('boss', 'boss 123 ').data.boot, undefined, '沒要求就不帶');
+    const req = (account, password, extra) => post(env, Object.assign({ action: 'auth', auth: { action: 'login', account, password }, boot: { dashboard: true } }, extra));
+    const r = req('hazel', '012345');
+    assert.deepStrictEqual([r.data.boot.me.account, r.data.boot.me.role, r.data.boot.accountsLocal], ['hazel', 'staff', true]);
+    assert.ok(r.data.boot.dashboard && r.data.boot.lookups.people.length);
+    assert.deepStrictEqual(r.data.boot.lookups, JSON.parse(JSON.stringify(call(r.data.token, 'session.boot', {}).lookups)));
+    assert.strictEqual(JSON.stringify(r).includes('012345'), false);
+    const bad = req('hazel', 'wrong');
+    assert.strictEqual(bad.ok, false); assert.strictEqual(bad.data, undefined);
+    assert.strictEqual(req('hazel', '012345', { proxied: true }).data.boot, undefined);
+    assert.strictEqual(req('gone', 'gone123').ok, false);
+    assert.strictEqual(req('pt1', 'pt12345').data.boot.lookups, null, '派遣只拿到自己');
+    // 停用後，登入時記下的驗證結果立即失效
+    const p = call(t0, 'people.list').find(x => x.account === 'hazel'); assert.ok(p);
+    call(t0, 'account.resetPassword', { account: 'hazel', password: 'newpass1' });
+    assert.strictEqual(req('hazel', '012345').ok, false);
+  });
 };

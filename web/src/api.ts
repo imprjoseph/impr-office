@@ -24,10 +24,10 @@ function setToken(token: string) {
   try { localStorage.setItem(TOKEN_KEY, token); } catch { /* 無痕模式寫不進去時，本頁仍可使用 */ }
 }
 
-/** 清掉登入狀態並請外框改顯示登入畫面。 */
-export function goLogin(): never {
+/** 清掉登入狀態並請外框改顯示登入畫面。expired：只是時間到，同一個人再登入時仍可先顯示上次的畫面。 */
+export function goLogin(expired = false): never {
   try { localStorage.removeItem(TOKEN_KEY); } catch { /* 無痕模式 */ }
-  window.dispatchEvent(new Event(LOGIN_EVENT));
+  window.dispatchEvent(new CustomEvent(LOGIN_EVENT, { detail: { expired } }));
   throw new ApiError("TOKEN", "請重新登入");
 }
 
@@ -46,12 +46,12 @@ function localAuth(): boolean {
 }
 
 /** 呼叫帳號中心（登入、改密碼）。帳號中心直接收 { action, ...欄位 }。 */
-async function authCall(action: string, data: Record<string, unknown>): Promise<any> {
+async function authCall(action: string, data: Record<string, unknown>, boot?: Record<string, unknown>): Promise<any> {
   let res: Response;
   try {
     const body = Object.assign({ action }, data);
-    res = localAuth()
-      ? await fetch(API_URL, { method: "POST", body: JSON.stringify({ action: "auth", auth: body }) })
+    res = boot || localAuth()
+      ? await fetch(API_URL, { method: "POST", body: JSON.stringify({ action: "auth", auth: body, boot }) })
       : await fetch(AUTH_URL, { method: "POST", body: JSON.stringify(body) });
   } catch {
     throw new ApiError("NETWORK", "無法連線到帳號中心，請檢查網路後再試");
@@ -62,9 +62,22 @@ async function authCall(action: string, data: Record<string, unknown>): Promise<
   return json.data;
 }
 
-export async function login(account: string, password: string) {
-  const data = await authCall("login", { account, password });
+/**
+ * 登入。帶 boot 時，由後端一次驗證並帶回開站資料（少一趟連線）；拿不到開站資料時回傳 null，照常自己開站。
+ */
+export async function login(account: string, password: string, boot?: Record<string, unknown>): Promise<any | null> {
+  const data = await authCall("login", { account, password }, API_URL ? boot : undefined);
   setToken(data.token);
+  return data.boot || null;
+}
+
+/** 目前憑證屬於哪個帳號（只用來對應這台裝置上的暫存，不是身分驗證）。 */
+export function tokenAccount(): string {
+  try {
+    const p = getToken()!.split(".")[0].replace(/-/g, "+").replace(/_/g, "/");
+    const json = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(p + "===".slice(0, (4 - p.length % 4) % 4)), c => c.charCodeAt(0))));
+    return String(json.sub || "").toLowerCase();
+  } catch { return ""; }
 }
 
 export async function changePassword(oldPassword: string, newPassword: string) {
@@ -88,11 +101,15 @@ export function tokenExpired(token: string): boolean {
 
 export async function call<T = any>(action: string, payload?: Record<string, unknown>): Promise<T> {
   const token = getToken();
-  if (!token || tokenExpired(token)) goLogin();
+  if (!token || tokenExpired(token)) goLogin(!!token);
   if (!API_URL) throw new ApiError("CONFIG", "尚未設定後端網址（VITE_API_URL）");
   let res: Response;
   try {
-    res = await fetch(API_URL, { method: "POST", body: JSON.stringify({ action, token, payload: payload || {} }) });
+    const body = JSON.stringify({ action, token, payload: payload || {} });
+    // 開站請求在網頁程式下載時就先送出了（early.js）；內容完全相同才接手，只用一次
+    const early = (window as any).__early as { body: string; res: Promise<Response> } | undefined;
+    if (early) delete (window as any).__early;
+    res = await (early && early.body === body ? early.res : fetch(API_URL, { method: "POST", body }));
   } catch {
     throw new ApiError("NETWORK", "連線失敗，請檢查網路後再試");
   }

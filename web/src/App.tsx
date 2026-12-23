@@ -2,13 +2,13 @@
  * 外框：左側選單（依角色顯示）、頁首、hash 路由（#/projects/xxx）。
  * 用 hash 路由是因為 GitHub Pages 沒有伺服器端改寫，重新整理子頁面才不會 404。
  */
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { BarChart3, Briefcase, Calculator, Building2, CalendarClock, ClipboardList, FileText, Gavel, Home, KeyRound, Landmark, Newspaper, UserRoundSearch, LogOut, Menu, Package,
   Receipt, Settings, Sparkles, Truck, Users, UserRoundCog, X, MessagesSquare } from "lucide-react";
 import { call, hasValidToken, LOGIN_EVENT, logout, Me, setLocalAuth } from "./api";
 import { Login, PasswordModal } from "./pages/Login";
 import { lookupIp, recentIp } from "./ip";
-import { clearLoadMemo, Loading, LookupProvider, preload, primeLoad, restoreSnapshot, waitForBoot, ToastProvider, useLookups } from "./ui";
+import { clearLoadMemo, expectBoot, Loading, LookupProvider, preload, primeLoad, restoreSnapshot, waitForBoot, ToastProvider, useLookups } from "./ui";
 import Dashboard from "./pages/Dashboard";
 
 // 首頁以外的頁面用到才下載：第一次開網站要下載的程式小很多，手機上差最多。
@@ -178,27 +178,50 @@ function bootPage(): { action: string; payload: Record<string, unknown> } | unde
   return undefined;
 }
 
+/** 開站請求的內容。early.js 會先送出一模一樣的請求，這裡改了那裡也要改。 */
+const bootPayload = () => ({ dashboard: !location.hash.replace(/^#\/?/, ""), page: bootPage() });
+
+/** 開站請求會一起帶回的頁面資料。 */
+const bootKeys = () => {
+  const { dashboard, page } = bootPayload();
+  return [dashboard ? "dashboard.me|{}" : "", "project.list|{}", page ? page.action + "|" + JSON.stringify(page.payload) : ""];
+};
+/** 上次的畫面；有的話先說好開站請求馬上會送，頁面不要自己再抓。 */
+function lastScreen(): Boot | null {
+  const last = restoreSnapshot<Boot>();
+  if (last) expectBoot(bootKeys());
+  return last;
+}
+
 export default function App() {
   const [needLogin, setNeedLogin] = useState(!hasValidToken());
   // 上次開站的畫面先顯示（存在這台裝置、和登入憑證綁在一起），背景再換成最新的
-  const [cached] = useState(() => (hasValidToken() ? restoreSnapshot<Boot>() : null));
+  const [cached] = useState(() => (hasValidToken() ? lastScreen() : null));
   const [me, setMe] = useState<Me | null>(cached?.me || null);
   const [lookups, setLookups] = useState<Record<string, any[]> | null>(cached?.lookups || null);
   const [error, setError] = useState("");
+  const loginBoot = useRef<Boot | null>(null); // 登入時一起帶回的開站資料
+  const loggedIn = (boot: Boot | null) => {
+    loginBoot.current = boot;
+    const last = boot ? null : lastScreen(); // 同一個人再登入：先顯示上次的畫面
+    if (last) { setLookups(last.lookups); setMe(last.me); }
+    setNeedLogin(false);
+  };
   // 任何 API 回「登入失效」或按登出，都會送出 LOGIN_EVENT，外框就換成登入畫面。
   useEffect(() => {
-    const show = () => { clearLoadMemo(); setMe(null); setLookups(null); setError(""); setNeedLogin(true); };
+    const show = (e: Event) => { clearLoadMemo(!!(e as CustomEvent).detail?.expired); setMe(null); setLookups(null); setError(""); setNeedLogin(true); };
     window.addEventListener(LOGIN_EVENT, show);
     return () => window.removeEventListener(LOGIN_EVENT, show);
   }, []);
   useEffect(() => {
     if (needLogin) return;
     // 一個請求拿齊登入者、選單資料、固定選項；在首頁連工作台、直接開專案時連那個專案一起
-    const home = !location.hash.replace(/^#\/?/, "");
-    const page = bootPage();
-    const boot = call<Boot>("session.boot", { dashboard: home, page });
+    const { dashboard: home, page } = bootPayload();
+    const ready = loginBoot.current;
+    loginBoot.current = null;
+    const boot = ready ? Promise.resolve(ready) : call<Boot>("session.boot", { dashboard: home, page });
     // 先顯示上次畫面的那幾頁，等這個請求回來直接換成最新的，不各自再打一次
-    waitForBoot(boot, [home ? "dashboard.me|{}" : "", "project.list|{}", page ? page.action + "|" + JSON.stringify(page.payload) : ""]);
+    waitForBoot(boot, bootKeys());
     boot.then(b => {
       setLocalAuth(!!(b as any).accountsLocal);
       if (b.dashboard) primeLoad("dashboard.me", undefined, b.dashboard);
@@ -220,7 +243,7 @@ export default function App() {
       idle(() => { if (!recentIp()) lookupIp().catch(() => undefined); });
     }).catch(e => { if (e.code !== "TOKEN") setError(e.message); });
   }, [needLogin]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (needLogin) return <Login onDone={() => setNeedLogin(false)} />;
+  if (needLogin) return <Login onDone={loggedIn} bootPayload={bootPayload} />;
   if (error) return (
     <div className="boot"><FileText size={28} /><p>{error}</p>
       <div className="page-actions"><button className="btn" onClick={() => location.reload()}>重新整理</button><button className="btn" onClick={() => logout()}>換個帳號登入</button></div>

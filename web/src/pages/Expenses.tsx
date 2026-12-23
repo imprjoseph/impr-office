@@ -38,6 +38,21 @@ export function itemsOf(e: any): Item[] {
   }];
 }
 
+/** 付款計畫與實際付款紀錄（分次付款）。 */
+interface PlanRow { kind: string; amount: number | null; due_date?: string | null }
+interface Payment { kind?: string | null; amount: number; paid_date: string; voucher_no?: string | null; note?: string | null; by?: string }
+const PAY_KINDS = ["預付款", "分次款", "尾款"];
+const jsonList = <T,>(v: any): T[] => {
+  if (Array.isArray(v)) return v;
+  try { const x = v ? JSON.parse(v) : []; return Array.isArray(x) ? x : []; } catch { return []; }
+};
+const planOf = (e: any) => jsonList<PlanRow>(e?.pay_plan);
+const paymentsOf = (e: any) => jsonList<Payment>(e?.payments);
+/** 累計已付；以前一次付清的舊資料沒有付款紀錄，已付款就是全額。 */
+const paidOf = (e: any): number => (e.paid_amount != null && e.paid_amount !== "" ? Number(e.paid_amount) : e.status === "paid" ? Number(e.amount) || 0 : 0);
+const unpaidOf = (e: any): number => (e.status === "approved" ? Math.round(((Number(e.amount) || 0) - paidOf(e)) * 100) / 100 : 0);
+const statusLabel = (e: any) => (e.status === "approved" && paidOf(e) > 0 ? "部分付款" : EXPENSE_LABEL[e.status] || e.status);
+
 /** 請款日期：舊資料沒有就用送出日或建立日。 */
 export const claimDateOf = (e: any): string => String(e?.claim_date || e?.submitted_at || e?.created_at || "").slice(0, 10);
 
@@ -93,6 +108,7 @@ export default function Expenses() {
   const [editing, setEditing] = useState<any | null | undefined>(undefined);
   const [draft, setDraft] = useState<any>(null);
   const [viewing, setViewing] = useState<any | null>(null);
+  const [paying, setPaying] = useState<any | null>(null);
   // 主管、會計的分頁先抓好，切過去就有
   useEffect(() => { tabs.filter(t => t[0] === "approve" || t[0] === "pay").forEach(t => preload("expense.list", { scope: t[0] })); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -105,7 +121,7 @@ export default function Expenses() {
       : call("expense.create", { record }), { ok: "已儲存草稿", onFail: () => { setDraft(record); setEditing(before); } });
   };
   // 送出、核准、退回、付款：按下就關視窗、列表先改好，背景存檔；沒成功會還原並說明原因
-  const NEXT: Record<string, string> = { submit: "submitted", approve: "approved", reject: "rejected", pay: "paid" };
+  const NEXT: Record<string, string> = { submit: "submitted", approve: "approved", reject: "rejected" };
   const act = (e: any, action: string, ok: string, needNote?: string) => {
     let note: string | null = null;
     if (needNote) { note = prompt(needNote); if (note === null) return; }
@@ -113,17 +129,36 @@ export default function Expenses() {
     setViewing(null);
     ls.save(e, { status: NEXT[action] }, () => call("expense." + action, { id: e.id, expectedUpdatedAt: e.updated_at, note }), { ok });
   };
+  // 記一筆付款：付完全部才是已付款，沒付完留在待付款
+  const pay = (e: any, p: Payment) => {
+    setPaying(null);
+    const paid = Math.round((paidOf(e) + p.amount) * 100) / 100, done = paid >= Number(e.amount);
+    ls.save(e, { status: done ? "paid" : "approved", paid_amount: paid, payments: JSON.stringify([...paymentsOf(e), p]) },
+      () => call("expense.pay", { id: e.id, expectedUpdatedAt: e.updated_at, ...p }),
+      { ok: done ? "已付清" : "已記錄付款，還有 " + money(Number(e.amount) - paid) + " 元未付", onFail: () => setPaying(e) });
+  };
+  const undoPay = (e: any) => {
+    const list = paymentsOf(e), last = list[list.length - 1];
+    if (!last || !confirm("確定撤銷最後一筆付款（" + shortDate(last.paid_date) + "，" + money(last.amount) + " 元）？")) return;
+    setViewing(null);
+    ls.save(e, { status: "approved", paid_amount: paidOf(e) - last.amount, payments: JSON.stringify(list.slice(0, -1)) },
+      () => call("expense.undoPay", { id: e.id, expectedUpdatedAt: e.updated_at }), { ok: "已撤銷" });
+  };
   const projectsOf = (e: any) => {
     const ids = [...new Set(itemsOf(e).flatMap(r => allocsOf(r).map(a => a.project_id)).filter(Boolean))] as string[];
     return ids.length > 1 ? "分攤 " + ids.length + " 個專案：" + ids.map(id => lk.projectName(id)).join("、") : ids.length ? lk.projectName(ids[0]) : "不掛專案";
   };
   const [from, setFrom] = useState(""), [to, setTo] = useState("");
-  const shown = (data || []).filter(e => { const d = claimDateOf(e); return (!from || d >= from) && (!to || d <= to); });
+  const inRange = (data || []).filter(e => { const d = claimDateOf(e); return (!from || d >= from) && (!to || d <= to); });
+  // 續前筆的請款排在第一筆下面，同一案放在一起
+  const ids = new Set(inRange.map(e => e.id));
+  const shown = inRange.filter(e => !e.parent_id || !ids.has(e.parent_id)).flatMap(e => [e, ...inRange.filter(c => c.parent_id === e.id).reverse()]);
+  const unpaid = shown.reduce((s, e) => s + unpaidOf(e), 0);
   const total = shown.reduce((s, e) => s + (Number(e.amount) || 0), 0);
   const exportXlsx = () => {
     const d = (v: any): XCell => (v ? { date: String(v).slice(0, 10) } : null);
     const supplierName = (e: any) => lk.suppliers.find(x => x.id === e.supplier_id)?.name || e.payee_name || "";
-    const head = (e: any): XCell[] => [d(claimDateOf(e)), e.id, lk.nameOf(e.claimant_account), e.dept || "", e.description || "", EXPENSE_LABEL[e.status] || e.status];
+    const head = (e: any): XCell[] => [d(claimDateOf(e)), e.id, lk.nameOf(e.claimant_account), e.dept || "", e.description || "", statusLabel(e)];
     const tail = (e: any): XCell[] => [d(e.receipt_date), supplierName(e), e.payee_bank || "", e.approver_account ? lk.nameOf(e.approver_account) : "", d(e.approved_at), d(e.paid_at), e.pay_note || "", e.review_note || ""];
     const lines: XCell[][] = [];
     shown.forEach(e => itemsOf(e).forEach((r, i) => {
@@ -134,15 +169,19 @@ export default function Expenses() {
         r.pay_method, PERSON_METHODS.includes(r.pay_method) && r.payer_account ? lk.nameOf(r.payer_account) : "", d(r.advance_date),
         r.voucher_type || "", r.voucher_no || "", ...tail(e)]);
     }));
-    const claims: XCell[][] = shown.map(e => [...head(e), itemsOf(e).length, projectsOf(e), Number(e.amount) || 0, ...tail(e)]);
+    const claims: XCell[][] = shown.map(e => [...head(e), itemsOf(e).length, projectsOf(e), Number(e.amount) || 0, paidOf(e), unpaidOf(e), e.parent_id || "", ...tail(e)]);
+    const pays: XCell[][] = shown.flatMap(e => (paymentsOf(e).length ? paymentsOf(e) : e.status === "paid" ? [{ kind: "一次付清", amount: Number(e.amount), paid_date: String(e.paid_at || "").slice(0, 10), note: e.pay_note } as Payment] : [])
+      .map((x, i): XCell[] => [d(x.paid_date), e.id, e.description || "", supplierName(e), i + 1, x.kind || "一次付清", Number(x.amount), x.voucher_no || "", x.note || "", x.by ? lk.nameOf(x.by) : ""]));
     const H = ["請款日期", "請款編號", "申請人", "部門", "請款事由", "狀態"];
     const T = ["費用日期", "廠商", "匯款資料", "核准人", "核准日", "付款日", "付款備註", "審核意見"];
     const range = from || to ? (from || "") + "~" + (to || "") : todayIso();
     downloadXlsx("請款_" + (tabs.find(t => t[0] === scope)?.[1] || scope) + "_" + range, [
       { name: "請款明細", header: [...H, "列", "專案（分攤）", "多專案分攤", "項目", "數量", "單價", "總額", "費用說明", "支付方式", "同仁", "暫支日期", "憑證", "憑證號碼", ...T], rows: lines,
         widths: [12, 14, 10, 10, 26, 11, 5, 30, 10, 14, 7, 10, 11, 24, 11, 10, 12, 9, 14, 12, 18, 24, 10, 12, 12, 20, 20] },
-      { name: "請款總表", header: [...H, "明細列數", "專案", "金額", ...T], rows: claims,
-        widths: [12, 14, 10, 10, 26, 11, 9, 34, 12, 12, 18, 24, 10, 12, 12, 20, 20] },
+      { name: "請款總表", header: [...H, "明細列數", "專案", "金額", "已付", "未付", "續前筆請款", ...T], rows: claims,
+        widths: [12, 14, 10, 10, 26, 11, 9, 34, 12, 12, 12, 14, 12, 18, 24, 10, 12, 12, 20, 20] },
+      { name: "付款紀錄", header: ["付款日", "請款編號", "請款事由", "廠商", "第幾次", "類別", "金額", "憑證號碼", "備註", "登記人"], rows: pays,
+        widths: [12, 14, 28, 18, 8, 10, 12, 14, 24, 10] },
     ]);
   };
   return (
@@ -159,14 +198,14 @@ export default function Expenses() {
           <span>～</span>
           <input type="date" value={to} onChange={e => setTo(e.target.value)} aria-label="請款日期迄" />
           {(from || to) && <button className="btn small" onClick={() => { setFrom(""); setTo(""); }}>清除</button>}
-          <span className="muted">{shown.length} 筆，合計 {money(total)} 元</span>
+          <span className="muted">{shown.length} 筆，合計 {money(total)} 元{unpaid > 0 ? "，未付 " + money(unpaid) + " 元" : ""}</span>
         </div>
         <Table rows={shown} onRow={ls.guard(e => setViewing(e))} empty="沒有請款。" columns={[
-          { key: "status", label: "狀態", render: e => <span className="quote-list"><Badge text={EXPENSE_LABEL[e.status]} />{e.over_budget && <Badge text={e.over_budget.draft ? "送出會超出核定" : "超出核定"} tone="red" />}</span> },
-          { key: "description", label: "內容", render: e => <><b>{e.description}</b><small className="muted block">{itemsOf(e).length} 項・{projectsOf(e)}</small></> },
+          { key: "status", label: "狀態", render: e => <span className="quote-list"><Badge text={statusLabel(e)} />{e.over_budget && <Badge text={e.over_budget.draft ? "送出會超出核定" : "超出核定"} tone="red" />}</span> },
+          { key: "description", label: "內容", render: e => <><b>{e.parent_id ? "↳ " : ""}{e.description}</b>{e.parent_id && <small className="muted">（續前筆）</small>}<small className="muted block">{itemsOf(e).length} 項・{projectsOf(e)}</small></> },
           { key: "who", label: "申請人", hideSm: true, render: e => lk.nameOf(e.claimant_account) },
           { key: "date", label: "請款日期", hideSm: true, render: e => shortDate(claimDateOf(e)) },
-          { key: "amount", label: "金額", num: true, render: e => money(e.amount) },
+          { key: "amount", label: "金額", num: true, render: e => <>{money(e.amount)}{unpaidOf(e) > 0 && paidOf(e) > 0 && <small className="muted block">未付 {money(unpaidOf(e))}</small>}</> },
         ]} />
       </>}
       {viewing && (
@@ -177,7 +216,7 @@ export default function Expenses() {
               : "超出核定：這一項核定 " + money(viewing.over_budget.approved) + "，累計申請 " + money(viewing.over_budget.claimed) + "（含這筆），超出 " + money(viewing.over_budget.over) + " 元。"}
           </p>}
           <dl className="dl">
-            <dt>狀態</dt><dd><Badge text={EXPENSE_LABEL[viewing.status]} /></dd>
+            <dt>狀態</dt><dd><Badge text={statusLabel(viewing)} /></dd>
             <dt>申請人</dt><dd>{lk.nameOf(viewing.claimant_account)}</dd>
             <dt>請款日期</dt><dd>{claimDateOf(viewing) ? shortDate(claimDateOf(viewing)) : "—"}</dd>
             <dt>費用日期</dt><dd>{viewing.receipt_date ? shortDate(viewing.receipt_date) : "—"}</dd>
@@ -186,10 +225,12 @@ export default function Expenses() {
             {viewing.receipt_url && <><dt>單據照片</dt><dd><a href={viewing.receipt_url} target="_blank" rel="noopener noreferrer">查看單據 ↗</a></dd></>}
             {viewing.budget_line_label && <><dt>對沖項目</dt><dd>{viewing.budget_line_label}</dd></>}
             {viewing.review_note && <><dt>審核意見</dt><dd>{viewing.review_note}</dd></>}
-            {viewing.pay_note && <><dt>付款備註</dt><dd>{viewing.pay_note}</dd></>}
+            {viewing.pay_note && !paymentsOf(viewing).length && <><dt>付款備註</dt><dd>{viewing.pay_note}</dd></>}
           </dl>
           <ItemsView items={itemsOf(viewing)} />
           <Summary items={itemsOf(viewing)} />
+          <PaymentsView e={viewing} />
+          {viewing.group && <GroupView group={viewing.group} currentId={viewing.id} />}
           <div className="modal-foot">
             {viewing.claimant_account === lk.me.account && ["draft", "rejected"].includes(viewing.status) && <>
               <button className="btn danger-link" onClick={() => {
@@ -205,16 +246,80 @@ export default function Expenses() {
               <button className="btn" onClick={() => act(viewing, "reject", "已退回", "退回原因（申請人會看到）")}>退回</button>
               <button className="btn primary" onClick={() => act(viewing, "approve", "已核准")}>核准</button>
             </>}
-            {scope === "pay" && viewing.status === "approved" && <button className="btn primary" onClick={() => act(viewing, "pay", "已付款", "付款備註（例如匯款日期、帳號末五碼）")}>標記已付款</button>}
+            {scope === "pay" && viewing.status === "approved" && <button className="btn primary" onClick={() => { setViewing(null); setPaying(viewing); }}>登記付款</button>}
+            {lk.can("admin", "accountant") && paymentsOf(viewing).length > 0 && ["approved", "paid"].includes(viewing.status) && <button className="btn" onClick={() => undoPay(viewing)}>撤銷最後一筆付款</button>}
           </div>
         </Modal>
       )}
+      {paying && <PayDialog e={paying} onClose={() => setPaying(null)} onPay={p => pay(paying, p)} />}
       {editing !== undefined && (
         <Modal wide title={editing ? "修改請款" : "新增請款"} onClose={() => { setEditing(undefined); setDraft(null); }}>
           <ExpenseEditor initial={draft || editing} onSubmit={save} onCancel={() => { setEditing(undefined); setDraft(null); }} />
         </Modal>
       )}
     </Page>
+  );
+}
+
+/** 付款計畫與付款紀錄。 */
+function PaymentsView({ e }: { e: any }) {
+  const lk = useLookups();
+  const plan = planOf(e), pays = paymentsOf(e);
+  if (!plan.length && !pays.length) return null;
+  return <>
+    {plan.length > 0 && <><h4>付款計畫</h4><ul className="pay-list">{plan.map((p, i) => <li key={i}>{p.kind}　<b>{money(p.amount)}</b>{p.due_date ? "　預計 " + shortDate(p.due_date) : ""}</li>)}</ul></>}
+    {pays.length > 0 && <><h4>付款紀錄</h4><ul className="pay-list">{pays.map((p, i) => <li key={i}>{shortDate(p.paid_date)}　{p.kind || "一次付清"}　<b>{money(p.amount)}</b>
+      <small className="muted">{[p.voucher_no && "憑證 " + p.voucher_no, p.note, p.by && lk.nameOf(p.by) + " 登記"].filter(Boolean).join("・")}</small></li>)}</ul></>}
+    {pays.length > 0 && <p>已付 <b>{money(paidOf(e))}</b>／{money(e.amount)} 元{unpaidOf(e) > 0 && <>，未付 <b className="red">{money(unpaidOf(e))}</b> 元</>}</p>}
+  </>;
+}
+
+/** 同一案的前後幾筆請款合併看：累計請款、已付、未付（草稿和退回的不算）。 */
+function GroupView({ group, currentId }: { group: { id: string; description: string; claim_date?: string; amount: number; paid: number; status: string }[]; currentId: string }) {
+  const live = group.filter(g => !["draft", "rejected"].includes(g.status));
+  const sum = (k: "amount" | "paid") => live.reduce((s, g) => s + (Number(g[k]) || 0), 0);
+  return <div className="card">
+    <h4>同一案合併（{group.length} 筆請款）</h4>
+    <Table rows={group} columns={[
+      { key: "d", label: "請款", render: g => <><b>{g.description}</b>{g.id === currentId && <small className="muted">（這筆）</small>}<small className="muted block">{g.claim_date ? shortDate(g.claim_date) + "・" : ""}{EXPENSE_LABEL[g.status] || g.status}</small></> },
+      { key: "a", label: "請款", num: true, render: g => money(g.amount) }, { key: "p", label: "已付", num: true, render: g => money(g.paid) },
+    ]} />
+    <p>累計請款 <b>{money(sum("amount"))}</b>，已付 <b>{money(sum("paid"))}</b>，未付 <b>{money(sum("amount") - sum("paid"))}</b> 元</p>
+  </div>;
+}
+
+/** 登記付款：可以只付一部分（預付、分次），剩下的留在待付款，之後再記在同一筆。 */
+function PayDialog({ e, onClose, onPay }: { e: any; onClose: () => void; onPay: (p: Payment) => void }) {
+  const remaining = unpaidOf(e), done = paymentsOf(e).length;
+  const next = planOf(e)[done];
+  const first = next ? Math.min(Number(next.amount), remaining) : remaining;
+  const [v, setV] = useState({ kind: next?.kind || (done ? "尾款" : ""), amount: String(first), paid_date: todayIso(), voucher_no: "", note: "" });
+  const [err, setErr] = useState("");
+  const set = (k: keyof typeof v) => (ev: any) => setV({ ...v, [k]: ev.target.value });
+  const amount = Number(v.amount) || 0, left = Math.round((remaining - amount) * 100) / 100;
+  const submit = (ev: React.FormEvent) => {
+    ev.preventDefault();
+    if (!(amount > 0)) return setErr("付款金額必須大於 0");
+    if (left < 0) return setErr("付款金額超過未付的 " + money(remaining) + " 元");
+    onPay({ kind: v.kind || (left > 0 ? (done ? "分次款" : "預付款") : null), amount, paid_date: v.paid_date, voucher_no: v.voucher_no.trim() || null, note: v.note.trim() || null });
+  };
+  return (
+    <Modal title={"登記付款：" + e.description} onClose={onClose}>
+      <form onSubmit={submit}>
+        <p>請款 <b>{money(e.amount)}</b>，已付 {money(paidOf(e))}，未付 <b>{money(remaining)}</b> 元</p>
+        <PaymentsView e={e} />
+        <div className="form-grid">
+          <label className="field"><span>這次付款金額 *</span><input type="number" min="0" step="any" required value={v.amount} onChange={set("amount")} /></label>
+          <label className="field"><span>付款日期 *</span><input type="date" required value={v.paid_date} onChange={set("paid_date")} /></label>
+          <label className="field"><span>類別</span><select value={v.kind} onChange={set("kind")}><option value="">（自動判斷）</option>{PAY_KINDS.map(k => <option key={k}>{k}</option>)}</select></label>
+          <label className="field"><span>憑證號碼</span><input value={v.voucher_no} onChange={set("voucher_no")} placeholder="這次付款的發票或收據" /></label>
+          <label className="field full"><span>備註</span><input value={v.note} onChange={set("note")} placeholder="例如：匯款帳號末五碼" /></label>
+        </div>
+        <p className="muted">{left > 0 ? "付完這次還有 " + money(left) + " 元未付，會留在「待付款」。" : left === 0 ? "這次付完就付清了。" : ""}</p>
+        {err && <p className="error">{err}</p>}
+        <div className="modal-foot"><button type="button" className="btn" onClick={onClose}>取消</button><button className="btn primary">登記付款</button></div>
+      </form>
+    </Modal>
   );
 }
 
@@ -255,6 +360,11 @@ function ExpenseEditor({ initial, onSubmit, onCancel }: { initial: any | null; o
     const it = initial ? itemsOf(initial) : [];
     return it.length ? it : [blankRow(lk.me.account)];
   });
+  // 付款計畫：空的＝一次付清
+  const [plan, setPlan] = useState<PlanRow[]>(() => planOf(initial));
+  const [parentId, setParentId] = useState<string>(initial?.parent_id || "");
+  const mine = useLoad<any[]>("expense.list", { scope: "mine" });
+  const parents = (mine.data || []).filter(e => !e.parent_id && e.id !== initial?.id && ["approved", "paid"].includes(e.status));
   const [lines, setLines] = useState<Record<string, any[]>>({});
   const [err, setErr] = useState("");
   const loadLines = (pid?: string | null) => {
@@ -303,13 +413,25 @@ function ExpenseEditor({ initial, onSubmit, onCancel }: { initial: any | null; o
       if (PERSON_METHODS.includes(r.pay_method) && !r.payer_account) return setErr(n + "請選是哪位同仁" + r.pay_method);
       if (r.pay_method === "暫借款" && !r.advance_date) return setErr(n + "暫借款請填暫支日期");
     }
+    const grand = rows.reduce((t, r) => t + rowTotal(r), 0);
+    if (plan.length) {
+      if (plan.some(p => !(Number(p.amount) > 0))) return setErr("付款計畫每一期都要填金額");
+      if (Math.abs(planTotal - grand) >= 0.01) return setErr("付款計畫合計 " + money(planTotal) + " ≠ 請款總額 " + money(grand) + "，可按「最後一期補足差額」");
+    }
     const items = rows.map(r => {
       const { split, project_id, budget_line_id, ...rest } = r; void split; void project_id; void budget_line_id;
       return { ...rest, amount: rowTotal(r), payer_account: PERSON_METHODS.includes(r.pay_method) ? r.payer_account : null, advance_date: r.pay_method === "暫借款" ? r.advance_date || null : null, alloc: allocsOf(r) };
     });
-    const record: any = { description: head.description.trim() || null, claim_date: head.claim_date || null, receipt_date: head.receipt_date || null, receipt_url: head.receipt_url || null, items };
+    const record: any = { description: head.description.trim() || null, claim_date: head.claim_date || null, receipt_date: head.receipt_date || null, receipt_url: head.receipt_url || null, items, pay_plan: plan.length ? plan.map(p => ({ kind: p.kind, amount: Number(p.amount), due_date: p.due_date || null })) : null, parent_id: parentId || null };
     if (needVendor) Object.assign(record, { supplier_id: head.supplier_id || null, payee_name: head.payee_name || null, payee_bank: head.payee_bank || null });
     onSubmit(record);
+  };
+
+  const planTotal = Math.round(plan.reduce((t, p) => t + (Number(p.amount) || 0), 0) * 100) / 100;
+  const setPlanRow = (i: number, patch: Partial<PlanRow>) => setPlan(ps => ps.map((p, j) => (j === i ? { ...p, ...patch } : p)));
+  const fillLast = (ps: PlanRow[]) => {
+    const grand = rows.reduce((t, r) => t + rowTotal(r), 0), others = ps.slice(0, -1).reduce((t, p) => t + (Number(p.amount) || 0), 0);
+    return ps.map((p, i) => (i === ps.length - 1 ? { ...p, amount: Math.max(0, Math.round((grand - others) * 100) / 100) } : p));
   };
 
   const lineSelect = (pid: string | null | undefined, value: string | null | undefined, onChange: (v: string | null) => void) =>
@@ -325,6 +447,12 @@ function ExpenseEditor({ initial, onSubmit, onCancel }: { initial: any | null; o
         <label className="field full"><span>請款事由</span><input value={head.description} placeholder="例如：11 月場勘與會議費用（空白會用項目名稱）" onChange={e => setHead({ ...head, description: e.target.value })} /></label>
         <label className="field"><span>請款日期</span><input type="date" required value={head.claim_date} onChange={e => setHead({ ...head, claim_date: e.target.value })} /></label>
         <label className="field"><span>費用日期</span><input type="date" required value={head.receipt_date} onChange={e => setHead({ ...head, receipt_date: e.target.value })} /></label>
+        <label className="field"><span>續前筆請款（同一案後續再請款時選）</span>
+          <select value={parentId} onChange={e => setParentId(e.target.value)}>
+            <option value="">（不是，這是新的請款）</option>
+            {parentId && !parents.some(p => p.id === parentId) && <option value={parentId}>（原本選的前筆）</option>}
+            {parents.map(p => <option key={p.id} value={p.id}>{shortDate(claimDateOf(p))} {p.description}（{money(p.amount)}）</option>)}
+          </select></label>
         <label className="field"><span>單據照片連結（雲端硬碟）</span><input type="url" value={head.receipt_url} onChange={e => setHead({ ...head, receipt_url: e.target.value })} /></label>
       </div>
 
@@ -412,6 +540,25 @@ function ExpenseEditor({ initial, onSubmit, onCancel }: { initial: any | null; o
           </select></label>
         <label className="field"><span>清單沒有的廠商：直接填名稱</span><input value={head.payee_name} onChange={e => setHead({ ...head, payee_name: e.target.value })} /></label>
         <label className="field full"><span>匯款資料（銀行、分行、帳號、戶名）</span><input value={head.payee_bank} onChange={e => setHead({ ...head, payee_bank: e.target.value })} /></label>
+      </div>}
+
+      <h3 className="exp-h">付款方式</h3>
+      <div className="toolbar">
+        <label className="check"><input type="radio" name="payplan" checked={!plan.length} onChange={() => setPlan([])} /> 一次付清</label>
+        <label className="check"><input type="radio" name="payplan" checked={plan.length > 0} onChange={() => setPlan(fillLast([{ kind: "預付款", amount: null, due_date: null }, { kind: "尾款", amount: null, due_date: null }]))} /> 預付或分次付款</label>
+      </div>
+      {plan.length > 0 && <div className="exp-alloc">
+        {plan.map((p, i) => <div key={i} className="exp-alloc-row plan">
+          <select value={p.kind} onChange={e => setPlanRow(i, { kind: e.target.value })} aria-label={"第 " + (i + 1) + " 期類別"}>{PAY_KINDS.map(k => <option key={k}>{k}</option>)}</select>
+          <input type="number" min="0" step="any" placeholder="金額" value={p.amount ?? ""} onChange={e => setPlanRow(i, { amount: e.target.value === "" ? null : Number(e.target.value) })} aria-label={"第 " + (i + 1) + " 期金額"} />
+          <input type="date" title="預計付款日（可不填）" value={p.due_date || ""} onChange={e => setPlanRow(i, { due_date: e.target.value || null })} aria-label={"第 " + (i + 1) + " 期預計付款日"} />
+          <button type="button" className="x" title="移除" onClick={() => setPlan(ps => ps.filter((_, j) => j !== i))}>×</button>
+        </div>)}
+        <div className="exp-alloc-foot">
+          <button type="button" className="btn small" onClick={() => setPlan(ps => [...ps.slice(0, -1), { kind: "分次款", amount: null, due_date: null }, ...ps.slice(-1)])}>＋ 加一期</button>
+          <button type="button" className="btn small" onClick={() => setPlan(fillLast)}>最後一期補足差額</button>
+          <span className={Math.abs(planTotal - s.total) >= 0.01 ? "error-text" : "muted"}>計畫合計 {money(planTotal)}／{money(s.total)}{Math.abs(planTotal - s.total) >= 0.01 ? "，差 " + money(s.total - planTotal) : " ✓"}</span>
+        </div>
       </div>}
 
       <Summary items={rows} />

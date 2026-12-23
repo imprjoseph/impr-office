@@ -212,4 +212,65 @@ module.exports = (test, { assert }) => {
     call('amy', 'expense.delete', { id: r.id, expectedUpdatedAt: r.updated_at });
     assert.strictEqual(call('amy', 'expense.list', { scope: 'mine' }).some(e => e.id === d.id), false);
   });
+
+  test('[請款] 分次付款：預付→分次→尾款記在同一筆，付完才算已付款；不能超付；可撤銷最後一筆；成本只計一次', ({ call }) => {
+    const { project, line } = setup(call);
+    const items = [{ item: '音響', quantity: 1, unit_price: 50000, pay_method: '付給廠商', voucher_type: '無憑證', project_id: project.id, budget_line_id: line.id }];
+    const plan = [{ kind: '預付款', amount: 15000, due_date: '2026/12/1' }, { kind: '尾款', amount: 35000 }];
+    const rec = { items, payee_name: '富立音響' };
+    assert.throws(() => call('amy', 'expense.create', { record: Object.assign({ pay_plan: [{ kind: '預付款', amount: 1 }] }, rec) }), /不等於請款總額/);
+    assert.throws(() => call('amy', 'expense.create', { record: Object.assign({ pay_plan: [{ kind: '訂金', amount: 50000 }] }, rec) }), /類別/);
+    let e = call('amy', 'expense.create', { record: Object.assign({ pay_plan: plan }, rec) });
+    assert.strictEqual(JSON.parse(e.pay_plan)[0].due_date, '2026-12-01');
+    // 改了總額，計畫沒跟著改要擋
+    assert.throws(() => call('amy', 'expense.update', { id: e.id, expectedUpdatedAt: e.updated_at, patch: { items: [Object.assign({}, items[0], { unit_price: 60000 })] } }), /不等於請款總額/);
+    const step = (who, action, extra) => { e = call(who, 'expense.' + action, Object.assign({ id: e.id, expectedUpdatedAt: e.updated_at }, extra)); return e; };
+    step('amy', 'submit'); step('mgr', 'approve');
+    const cost = () => call('hazel', 'project.get', { id: project.id }).project.cost_actual_total;
+    assert.strictEqual(cost(), 50000);
+    const old = e.updated_at;
+    step('acc', 'pay', { amount: 15000, voucher_no: 'AA1', paid_date: '2026-12-02' });
+    assert.deepStrictEqual([e.status, e.paid_amount, e.paid_at, JSON.parse(e.payments)[0].kind], ['approved', 15000, null, '預付款']);
+    assert.throws(() => call('acc', 'expense.pay', { id: e.id, expectedUpdatedAt: old, amount: 15000 }), x => x.code === 'CONFLICT_ERROR', '重複按不會付兩次');
+    assert.strictEqual(call('acc', 'expense.list', { scope: 'pay' }).length, 1, '沒付完還在待付款');
+    assert.throws(() => step('acc', 'pay', { amount: 35001 }), /超過未付金額/);
+    assert.throws(() => step('acc', 'pay', { amount: 0 }), /大於 0/);
+    assert.throws(() => step('amy', 'pay', { amount: 1 }), x => x.code === 'FORBIDDEN_ERROR');
+    step('acc', 'pay', { amount: 40000 / 4 });
+    assert.strictEqual(JSON.parse(e.payments)[1].kind, '分次款');
+    step('acc', 'pay', {});
+    assert.deepStrictEqual([e.status, e.paid_amount, JSON.parse(e.payments).map(p => [p.kind, p.amount])], ['paid', 50000, [['預付款', 15000], ['分次款', 10000], ['尾款', 25000]]]);
+    assert.ok(e.paid_at);
+    assert.strictEqual(call('acc', 'expense.list', { scope: 'pay' }).length, 0);
+    step('acc', 'undoPay');
+    assert.deepStrictEqual([e.status, e.paid_amount, e.paid_at], ['approved', 25000, null]);
+    assert.strictEqual(cost(), 50000, '付款、撤銷都不影響成本');
+    const log = call('boss', 'audit.list').map(a => a.action);
+    assert.ok(log.includes('expense.partPaid') && log.includes('expense.paid') && log.includes('expense.undoPay'));
+  });
+
+  test('[請款] 續前筆請款：後續再請的款接到第一筆，合併累計；只能接自己已核准的；舊的一次付清資料照算', ({ app, call }) => {
+    const { project } = setup(call);
+    const mk = (who, amount, extra) => call(who, 'expense.create', { record: Object.assign({ project_id: project.id, category: '設備租借', description: '音響' + amount, amount }, extra) });
+    const go = (e, who, action, extra) => call(who, 'expense.' + action, Object.assign({ id: e.id, expectedUpdatedAt: e.updated_at }, extra));
+    let a = mk('amy', 30000);
+    assert.throws(() => mk('amy', 1, { parent_id: a.id }), /先核准/);
+    a = go(go(a, 'amy', 'submit'), 'mgr', 'approve');
+    assert.throws(() => mk('hazel', 1, { parent_id: a.id }), /只能接自己/);
+    a = go(a, 'acc', 'pay');
+    // 模擬改版前一次付清的資料：沒有付款紀錄
+    app.withScriptLock_(() => app.repo_('expense_claims').updateMany({ [a.id]: { payments: null, paid_amount: null } }, 'boss'));
+    let b = mk('amy', 50000, { parent_id: a.id });
+    b = go(go(b, 'amy', 'submit'), 'mgr', 'approve');
+    const c = mk('amy', 20000, { parent_id: b.id });
+    assert.strictEqual(c.parent_id, a.id, '一律接到第一筆');
+    b = go(b, 'acc', 'pay', { amount: 10000 });
+    const row = call('acc', 'expense.list', { scope: 'pay' })[0];
+    assert.strictEqual(row.id, b.id);
+    assert.deepStrictEqual(row.group.map(g => [g.amount, g.paid, g.status]), [[30000, 30000, 'paid'], [50000, 10000, 'approved'], [20000, 0, 'draft']]);
+    assert.strictEqual(call('hazel', 'project.get', { id: project.id }).project.cost_actual_total, 80000, '每筆只計一次');
+    const old = app.repo_('expense_claims').findById(a.id);
+    assert.throws(() => go(old, 'acc', 'undoPay'), /沒有付款紀錄/);
+    assert.throws(() => call('amy', 'expense.update', { id: c.id, expectedUpdatedAt: c.updated_at, patch: { parent_id: c.id } }), /自己這筆|先核准/);
+  });
 };

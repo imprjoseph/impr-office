@@ -133,7 +133,10 @@ const TABLES = {
     // 有明細時表頭的 amount、project_id、category 都由明細推導（見 ExpenseService.normalize_）
     'items, ' +
     // 請款日期（申請人填，預設建立當天）；暫借款列的暫支日期存在明細的 advance_date
-    'claim_date:date') },
+    'claim_date:date, ' +
+    // 分次付款：pay_plan 預計怎麼付（JSON：類別、金額、預計日期）；payments 實際付款紀錄（JSON）；paid_amount 累計已付。
+    // 全部付完才是 paid；沒付完維持 approved。parent_id：續前筆請款（同一案後續再請的款，和第一筆合併看）
+    'pay_plan, payments, paid_amount:num, parent_id') },
 
   // ---- 考勤 ----
   // punch：IN 上班 / OUT 下班；punch_time 是台北時間 HH:mm:ss，遲到早退以它判斷。

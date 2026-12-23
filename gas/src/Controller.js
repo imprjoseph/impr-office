@@ -30,7 +30,12 @@ function doPost(e) {
       throw new AppError(ERROR_CODES.VALIDATION, '請求格式錯誤');
     }
     // 登入、改密碼與其他系統的驗證：此時還沒有登入，不走一般路由
-    if (body.action === 'auth') return jsonOutput_(accountGateway_(body.auth, body.proxied === true));
+    if (body.action === 'auth') {
+      const out = accountGateway_(body.auth, body.proxied === true);
+      // 登入成功就順便帶回開站資料，省掉「先登入、再開站」的第二趟連線
+      if (out.ok && body.boot && body.auth.action === 'login' && body.proxied !== true) out.data.boot = bootAfterLogin_(out.data, body.boot);
+      return jsonOutput_(out);
+    }
     const data = dispatchAction_(body.action, body.token, body.payload);
     // ms：伺服器處理時間，方便從瀏覽器開發者工具看哪個操作慢（不含任何資料）
     const res = { ok: true, data, ms: Date.now() - started };
@@ -38,6 +43,16 @@ function doPost(e) {
     return jsonOutput_(res);
   } catch (err) {
     return jsonOutput_(Object.assign(errorBody_(err), { ms: Date.now() - started }));
+  }
+}
+
+/** 剛登入成功的人的開站資料；任何原因拿不到都回 null，前端會照常自己開站（錯誤也由那一次顯示）。 */
+function bootAfterLogin_(login, payload) {
+  try {
+    rememberLogin_(login);
+    return dispatchAction_('session.boot', login.token, payload);
+  } catch (e) {
+    return null;
   }
 }
 

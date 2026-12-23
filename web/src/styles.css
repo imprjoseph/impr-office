@@ -301,3 +301,6 @@ tr.pending td { opacity: .55; }
 .svl-states .btn.on { background: var(--brand-2); color: #fff; border-color: transparent; }
 .svl-item input { width: 100%; min-height: 40px; }
 .svl-filter { display: flex; gap: 6px; align-items: center; }
+.exp-alloc-row.plan { grid-template-columns: 110px minmax(110px, 160px) minmax(130px, 170px) 28px; justify-content: start; }
+.pay-list { margin: 4px 0 10px; padding-left: 18px; }
+.pay-list small { margin-left: 8px; }

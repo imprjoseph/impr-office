@@ -14,6 +14,8 @@ env.urlFetchHandler = (url, opts) => {
     try { body.token = JSON.parse(Buffer.from(body.token.split('.')[0], 'base64').toString()).sub; } catch (e) { /* 不是假憑證 */ }
     opts = Object.assign({}, opts, { payload: JSON.stringify(body) });
   }
+  // 還沒合併時，登入由後端代轉帳號中心
+  if (body.action === 'login' || body.action === 'changePassword') return fakeAuth_(body);
   return verifyBefore(url, opts);
 };
 const { app, call } = env;
@@ -108,7 +110,8 @@ function fakeAuth_(b) {
   const subOf = t => { try { return JSON.parse(Buffer.from(String(t).split('.')[0], 'base64').toString()).sub; } catch (e) { return null; } };
   if (b.action === 'login') {
     if (!DEMO_ACCOUNTS.includes(b.account) || b.password !== 'demo') return { ok: false, error: { code: 'LOGIN', message: '帳號或密碼錯誤' } };
-    return { ok: true, data: { token: fakeToken_(b.account) } };
+    const u = env.USERS[b.account];
+    return { ok: true, data: { token: fakeToken_(b.account), user: Object.assign({}, u.user, { roles: { office: u.role } }) } };
   }
   if (b.action === 'changePassword') {
     if (b.oldPassword !== 'demo') return { ok: false, error: { code: 'VALIDATION', message: '目前密碼不正確' } };

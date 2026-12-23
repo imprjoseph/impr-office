@@ -4,9 +4,10 @@
  */
 import { FormEvent, useState } from "react";
 import { changePassword, login } from "../api";
-import { Modal } from "../ui";
+import { hasSnapshot, Modal } from "../ui";
 
-export function Login({ onDone }: { onDone: () => void }) {
+/** bootPayload：這次開站要的資料。沒有上次畫面可以先顯示時，登入順便帶回來。 */
+export function Login({ onDone, bootPayload }: { onDone: (boot: any | null) => void; bootPayload: () => Record<string, unknown> }) {
   const [account, setAccount] = useState("");
   const [password, setPassword] = useState("");
   const [msg, setMsg] = useState("");
@@ -16,8 +17,7 @@ export function Login({ onDone }: { onDone: () => void }) {
     if (!account.trim() || !password) { setMsg("請輸入帳號與密碼"); return; }
     setBusy(true); setMsg("");
     try {
-      await login(account.trim(), password);
-      onDone();
+      onDone(await login(account.trim(), password, hasSnapshot(account) ? undefined : bootPayload()));
     } catch (err: any) {
       setMsg(err.message); setPassword(""); setBusy(false);
     }

@@ -9,7 +9,8 @@ const EXPENSE_STATUS = {
 };
 const EXPENSE_LABELS_ = { draft: '草稿', submitted: '待主管核准', approved: '待付款', paid: '已付款', rejected: '已退回' };
 const EXPENSE_FIELDS_ = ['project_id', 'budget_line_id', 'dept', 'category', 'description', 'amount', 'receipt_date',
-  'receipt_no', 'receipt_url', 'payee', 'supplier_id', 'payee_name', 'payee_bank', 'items', 'claim_date'];
+  'receipt_no', 'receipt_url', 'payee', 'supplier_id', 'payee_name', 'payee_bank', 'items', 'claim_date', 'pay_plan', 'parent_id'];
+const EXPENSE_PAY_KINDS_ = ['預付款', '分次款', '尾款'];
 // 舊版（單筆）付款方式：代墊（付給申請人）、付給廠商、公司卡支付。舊資料照常讀得到。
 const EXPENSE_PAYEES_ = ['代墊（付給我）', '付給廠商', '公司卡支付'];
 // 明細列的支付方式：同仁代墊、暫借款都要指定是哪位同仁；付給廠商用表頭的廠商與匯款資料。
@@ -27,8 +28,9 @@ const expenseCounted_ = status => status === EXPENSE_STATUS.APPROVED || status =
 const ExpenseService = {
   create(data, ctx) {
     return withScriptLock_(() => {
-      const record = normalizeExpense_(data, ctx.account);
+      const record = normalizePayPlan_(normalizeExpense_(data, ctx.account));
       assertExpense_(record);
+      if (record.parent_id) record.parent_id = expenseParent_(record.parent_id, null, ctx.account);
       return repo_('expense_claims').insert(Object.assign({ receipt_date: todayIso_(), claim_date: todayIso_() }, record,
         { claimant_account: ctx.account, dept: data.dept || ctx.dept || null, status: EXPENSE_STATUS.DRAFT }), ctx.account);
     });
@@ -44,8 +46,10 @@ const ExpenseService = {
       if ([EXPENSE_STATUS.DRAFT, EXPENSE_STATUS.REJECTED].indexOf(e.status) === -1) {
         throw new AppError(ERROR_CODES.VALIDATION, '已送出的請款不能修改，請主管退回後再改');
       }
-      const merged = normalizeExpense_(Object.assign({}, e, patch), e.claimant_account);
+      const merged = normalizePayPlan_(normalizeExpense_(Object.assign({}, e, patch), e.claimant_account));
       assertExpense_(merged);
+      if ('pay_plan' in patch) patch = Object.assign({}, patch, { pay_plan: merged.pay_plan });
+      if (patch.parent_id) patch = Object.assign({}, patch, { parent_id: expenseParent_(patch.parent_id, id, ctx.account) });
       // 明細改了，表頭的金額、專案、類別跟著重算後一起寫回
       const write = patch.items !== undefined ? Object.assign({}, patch, pickDerived_(merged)) : patch;
       return repo.writeSnapshot(snapshot, write, ctx.account);
@@ -108,15 +112,51 @@ const ExpenseService = {
     });
   },
 
-  pay(id, expected, note, ctx) {
+  /**
+   * 記一筆付款。沒填金額就是付清剩下的；付完全部才變成已付款，沒付完留在待付款。
+   * p：{ amount, kind, paid_date, voucher_no, note }
+   */
+  pay(id, expected, p, ctx) {
     requireRole_(ctx, [ROLES.ACCOUNTANT, ROLES.ADMIN], '付款');
+    let paying = 0;
     return this.transition_(id, expected, ctx, e => {
       requireFrom_(e, [EXPENSE_STATUS.APPROVED]);
-      return { status: EXPENSE_STATUS.PAID, paid_by: ctx.account, paid_at: nowIso_(), pay_note: note || null };
-    });
+      const remaining = round2_(Number(e.amount) - expensePaid_(e));
+      const amount = p.amount === null || p.amount === undefined ? remaining : round2_(p.amount);
+      if (!(amount > 0)) throw new AppError(ERROR_CODES.VALIDATION, '付款金額必須大於 0');
+      if (amount > remaining) throw new AppError(ERROR_CODES.VALIDATION, '付款金額 ' + amount + ' 超過未付金額 ' + remaining);
+      const done = amount === remaining;
+      const before = jsonList_(e.payments);
+      const kind = p.kind || (before.length ? (done ? '尾款' : '分次款') : done ? null : '預付款');
+      if (kind && EXPENSE_PAY_KINDS_.indexOf(kind) === -1) throw new AppError(ERROR_CODES.VALIDATION, '付款類別只能是：' + EXPENSE_PAY_KINDS_.join('、'));
+      const paidDate = p.paid_date ? String(p.paid_date).slice(0, 10) : todayIso_();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(paidDate)) throw new AppError(ERROR_CODES.VALIDATION, '付款日期格式錯誤');
+      paying = amount;
+      const payments = before.concat([{ kind, amount, paid_date: paidDate, voucher_no: p.voucher_no ? String(p.voucher_no) : null, note: p.note ? String(p.note) : null, by: ctx.account }]);
+      return {
+        status: done ? EXPENSE_STATUS.PAID : EXPENSE_STATUS.APPROVED,
+        payments: JSON.stringify(payments), paid_amount: round2_(Number(e.amount) - remaining + amount),
+        paid_by: ctx.account, paid_at: done ? nowIso_() : null, pay_note: p.note || e.pay_note || null,
+      };
+    }, saved => ['expense.' + (saved.status === EXPENSE_STATUS.PAID ? 'paid' : 'partPaid'), { amount: paying, paid: saved.paid_amount, total: saved.amount }]);
   },
 
-  transition_(id, expected, ctx, decide) {
+  /** 撤銷最後一筆付款（登記錯金額時用）。沒有付款紀錄的舊資料不能撤銷。 */
+  undoPay(id, expected, ctx) {
+    requireRole_(ctx, [ROLES.ACCOUNTANT, ROLES.ADMIN], '撤銷付款');
+    let removed = null;
+    return this.transition_(id, expected, ctx, e => {
+      requireFrom_(e, [EXPENSE_STATUS.APPROVED, EXPENSE_STATUS.PAID]);
+      const payments = jsonList_(e.payments);
+      if (!payments.length) throw new AppError(ERROR_CODES.VALIDATION, '這筆請款沒有付款紀錄可以撤銷');
+      removed = payments.pop();
+      return { status: EXPENSE_STATUS.APPROVED, payments: payments.length ? JSON.stringify(payments) : null,
+        paid_amount: payments.length ? round2_(payments.reduce((s, x) => s + x.amount, 0)) : null, paid_at: null,
+        paid_by: payments.length ? payments[payments.length - 1].by : null, pay_note: payments.length ? payments[payments.length - 1].note : null };
+    }, () => ['expense.undoPay', { amount: removed.amount, paid_date: removed.paid_date }]);
+  },
+
+  transition_(id, expected, ctx, decide, auditAs) {
     return withScriptLock_(() => {
       const repo = repo_('expense_claims');
       const snapshot = loadCurrentForWrite_(repo, id, expected);
@@ -125,7 +165,8 @@ const ExpenseService = {
       if (expenseCounted_(snapshot.record.status) !== expenseCounted_(saved.status)) {
         BudgetService.recalcMany(expenseProjectIds_(saved), ctx.account);
       }
-      audit_(ctx, 'expense.' + saved.status, 'expense_claims', saved.id, { amount: saved.amount });
+      const [action, detail] = auditAs ? auditAs(saved) : ['expense.' + saved.status, { amount: saved.amount }];
+      audit_(ctx, action, 'expense_claims', saved.id, detail);
       return saved;
     });
   },
@@ -194,8 +235,10 @@ const ExpenseService = {
     const lines = indexBy_(allLines, 'id');
     const over = overBudgetByClaim_(rows, allLines);
     const projects = indexBy_(repo_('projects').findAll(), 'id');
+    const groups = expenseGroups_(rows);
     return sortBy_(out, 'created_at').reverse().map(e => {
       const extra = {};
+      if (groups[e.parent_id || e.id]) extra.group = groups[e.parent_id || e.id];
       if (!expenseItems_(e) && e.budget_line_id && lines[e.budget_line_id]) extra.budget_line_label = lines[e.budget_line_id].category + '／' + lines[e.budget_line_id].item;
       if (over[e.id]) {
         const o = over[e.id];
@@ -211,6 +254,58 @@ function expenseItems_(e) {
   if (!e || e.items === null || e.items === undefined || e.items === '') return null;
   if (Array.isArray(e.items)) return e.items;
   try { const v = JSON.parse(e.items); return Array.isArray(v) ? v : null; } catch (err) { return null; }
+}
+
+function jsonList_(v) {
+  if (!v) return [];
+  if (Array.isArray(v)) return v;
+  try { const x = JSON.parse(v); return Array.isArray(x) ? x : []; } catch (err) { return []; }
+}
+
+/** 累計已付：分次付款看 paid_amount；以前一次付清的舊資料沒有這欄，已付款就是全額。 */
+function expensePaid_(e) {
+  if (e.paid_amount !== null && e.paid_amount !== undefined && e.paid_amount !== '') return Number(e.paid_amount);
+  return e.status === EXPENSE_STATUS.PAID ? Number(e.amount) : 0;
+}
+
+/** 付款計畫：有填就要剛好等於請款總額。沒填＝一次付清。 */
+function normalizePayPlan_(e) {
+  const raw = jsonList_(e.pay_plan);
+  if (!raw.length) return Object.assign({}, e, 'pay_plan' in e ? { pay_plan: null } : {});
+  const plan = raw.map((r, i) => {
+    const label = '付款計畫第 ' + (i + 1) + ' 期';
+    if (EXPENSE_PAY_KINDS_.indexOf(r.kind) === -1) throw new AppError(ERROR_CODES.VALIDATION, label + '類別只能是：' + EXPENSE_PAY_KINDS_.join('、'));
+    const amount = round2_(r.amount);
+    if (!(amount > 0)) throw new AppError(ERROR_CODES.VALIDATION, label + '金額必須大於 0');
+    const due = r.due_date ? String(r.due_date).slice(0, 10) : null;
+    if (due && !/^\d{4}-\d{2}-\d{2}$/.test(due)) throw new AppError(ERROR_CODES.VALIDATION, label + '日期格式錯誤');
+    return { kind: r.kind, amount, due_date: due };
+  });
+  const total = round2_(plan.reduce((s, x) => s + x.amount, 0));
+  if (total !== round2_(e.amount)) throw new AppError(ERROR_CODES.VALIDATION, '付款計畫合計 ' + total + ' 不等於請款總額 ' + round2_(e.amount));
+  return Object.assign({}, e, { pay_plan: JSON.stringify(plan) });
+}
+
+/** 續前筆請款：只能接自己已核准或已付款的請款；一律接到最早那筆，整案才會合併在一起。 */
+function expenseParent_(parentId, selfId, account) {
+  const repo = repo_('expense_claims');
+  const p = repo.findById(parentId);
+  if (!p || p.claimant_account !== account) throw new AppError(ERROR_CODES.VALIDATION, '找不到要續接的請款（只能接自己的請款）');
+  const root = p.parent_id || p.id;
+  if (p.id === selfId || root === selfId) throw new AppError(ERROR_CODES.VALIDATION, '不能續接自己這筆');
+  if (!expenseCounted_(p.status)) throw new AppError(ERROR_CODES.VALIDATION, '前筆請款要先核准，才能續接');
+  return root;
+}
+
+/** 同一案的請款合併：{ 第一筆 id: [各筆摘要] }，只有一筆的不列。草稿和退回的不算進累計，由前端依狀態判斷。 */
+function expenseGroups_(rows) {
+  const out = {};
+  const byId = indexBy_(rows, 'id');
+  rows.filter(e => e.parent_id && byId[e.parent_id]).forEach(e => { (out[e.parent_id] = out[e.parent_id] || [byId[e.parent_id]]).push(e); });
+  Object.keys(out).forEach(k => {
+    out[k] = sortBy_(out[k], 'created_at').map(e => ({ id: e.id, description: e.description, claim_date: e.claim_date, amount: Number(e.amount), paid: expensePaid_(e), status: e.status }));
+  });
+  return out;
 }
 
 const round2_ = n => Math.round(Number(n) * 100) / 100;
@@ -362,7 +457,7 @@ function expenseRoutes_() {
   return {
     'expense.categories': { roles: INTERNAL_ROLES_, handler: () => EXPENSE_CATEGORIES },
     'expense.payees': { roles: INTERNAL_ROLES_, handler: () => EXPENSE_PAYEES_ },
-    'expense.options': { roles: INTERNAL_ROLES_, handler: () => ({ categories: EXPENSE_CATEGORIES, payMethods: EXPENSE_PAY_METHODS_, vouchers: EXPENSE_VOUCHERS_ }) },
+    'expense.options': { roles: INTERNAL_ROLES_, handler: () => ({ categories: EXPENSE_CATEGORIES, payMethods: EXPENSE_PAY_METHODS_, vouchers: EXPENSE_VOUCHERS_, payKinds: EXPENSE_PAY_KINDS_ }) },
     'expense.list': { roles: INTERNAL_ROLES_, prefetch: EXPENSE_LIST_TABLES_, resultCache: { tables: EXPENSE_LIST_TABLES_ }, handler: (p, ctx) => ExpenseService.list(requireString_(p, 'scope'), ctx) },
     'expense.create': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
       ExpenseService.create(pickAllowed_(p.record || {}, EXPENSE_FIELDS_, '請款'), ctx) },
@@ -376,6 +471,7 @@ function expenseRoutes_() {
     'expense.submit': { roles: INTERNAL_ROLES_, handler: (p, ctx) => ExpenseService.submit(...idArgs(p), ctx) },
     'expense.approve': { roles: [ROLES.ADMIN, ROLES.MANAGER], handler: (p, ctx) => ExpenseService.review(...idArgs(p), true, p.note, ctx) },
     'expense.reject': { roles: [ROLES.ADMIN, ROLES.MANAGER], handler: (p, ctx) => ExpenseService.review(...idArgs(p), false, p.note, ctx) },
-    'expense.pay': { roles: [ROLES.ACCOUNTANT, ROLES.ADMIN], handler: (p, ctx) => ExpenseService.pay(...idArgs(p), p.note, ctx) },
+    'expense.pay': { roles: [ROLES.ACCOUNTANT, ROLES.ADMIN], handler: (p, ctx) => ExpenseService.pay(...idArgs(p), p, ctx) },
+    'expense.undoPay': { roles: [ROLES.ACCOUNTANT, ROLES.ADMIN], handler: (p, ctx) => ExpenseService.undoPay(...idArgs(p), ctx) },
   };
 }

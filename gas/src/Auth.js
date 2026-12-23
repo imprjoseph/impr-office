@@ -21,6 +21,14 @@ function authenticate_(token) {
   return ctx;
 }
 
+/** 帳號中心剛確認過帳密、回了憑證和使用者：直接記成驗證結果，不必馬上再驗一次。 */
+function rememberLogin_(login) {
+  const u = login.user || {};
+  const ctx = contextFromVerify_({ user: u, role: (u.roles || {})[SSO_SYSTEM_ID_] });
+  const cache = CacheService.getScriptCache();
+  cache.put('sso:' + sha256Hex_(login.token), JSON.stringify({ v: cache.get(ACCOUNT_VERSION_KEY_) || '', ctx }), SSO_CACHE_SECONDS_);
+}
+
 function verifyWithAccountCenter_(token) {
   return accountCall_('verify', { token, system: SSO_SYSTEM_ID_ });
 }
