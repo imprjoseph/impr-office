@@ -110,6 +110,40 @@ const ProjectService = {
   },
 
   /**
+   * 貼上清單批次建立專案：每列 { code, name, closed, id }。有 id 的是系統裡已有的專案，只改編號（closed 時一併結案）；
+   * 沒有 id 的新增，PM 先空白。同名但編號不同視為不同案（年年辦的活動名稱常一樣）。
+   * 全部先驗過再寫，有一列不對就整批不寫。
+   */
+  importMany(rows, ctx) {
+    if (!rows.length) throw new AppError(ERROR_CODES.VALIDATION, '沒有要匯入的專案');
+    if (rows.length > 300) throw new AppError(ERROR_CODES.VALIDATION, '一次最多 300 案');
+    return withScriptLock_(() => {
+      const repo = repo_('projects');
+      const byId = indexBy_(repo.findAll(), 'id');
+      const used = {};
+      const patches = {}, records = [];
+      rows.forEach((r, i) => {
+        const label = '第 ' + (i + 1) + ' 列：';
+        const name = String((r && r.name) || '').trim();
+        if (r.id && !byId[r.id]) throw new AppError(ERROR_CODES.NOT_FOUND, label + '找不到要更新的專案，請重新整理');
+        if (r.id && patches[r.id]) throw new AppError(ERROR_CODES.VALIDATION, label + '兩列指到同一個專案');
+        if (!r.id && !name) throw new AppError(ERROR_CODES.VALIDATION, label + '沒有專案名稱');
+        const code = checkProjectCode_(r.code, r.id || null, Object.keys(byId).map(k => byId[k]));
+        if (used[normName_(code)]) throw new AppError(ERROR_CODES.VALIDATION, label + '案件編號「' + code + '」重複');
+        used[normName_(code)] = true;
+        if (r.id) patches[r.id] = Object.assign({ code }, r.closed === true ? { stage: '已結案' } : {});
+        else records.push({ code, name, stage: r.closed === true ? '已結案' : '規劃中' });
+      });
+      repo.assertInsertable(records);
+      if (records.length) repo.insertMany(records, ctx.account);
+      repo.updateMany(patches, ctx.account);
+      const updated = Object.keys(patches);
+      audit_(ctx, 'project.importMany', 'projects', null, { created: records.length, updated: updated.map(id => byId[id].code + '→' + patches[id].code) });
+      return { created: records.length, updated: updated.length };
+    });
+  },
+
+  /**
    * 刪除專案（邏輯刪除，資料列還在、可由管理者在試算表復原）。只有管理者、主管或該專案 PM 能刪。
    * 連帶刪除工作、會議、預算科目、增減項，取消供應商檔期。已送出的報帳、派遣排班、借用中的資材
    * 牽涉付款與人力成本，有這些就擋下，請先處理。
@@ -720,6 +754,7 @@ function projectRoutes_() {
       ProjectService.create(pickAllowed_(p.record || {}, PROJECT_FIELDS_, '專案'), ctx, {
         applyTemplate: p.applyTemplate === true, copyFrom: p.copyFrom ? requireString_(p, 'copyFrom') : null, keepOwners: p.keepOwners === true,
         tasks: p.tasks ? requireArray_(p, 'tasks') : null }) },
+    'project.importMany': { roles: [ROLES.ADMIN, ROLES.MANAGER], handler: (p, ctx) => ProjectService.importMany(requireArray_(p, 'rows'), ctx) },
     'project.update': { roles: INTERNAL_ROLES_, handler: (p, ctx) => {
       const a = updateArgs_(p, PROJECT_FIELDS_, '專案');
       return ProjectService.update(a.id, a.expected, a.patch, ctx);

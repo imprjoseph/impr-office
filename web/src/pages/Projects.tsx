@@ -6,6 +6,7 @@ import { MeetingList } from "./Meetings";
 import { TaskRow, tasksFromGrid } from "../taskImport";
 import { quoteTemplate, taskTemplate } from "../importTemplates";
 import { SheetFile } from "../SheetFile";
+import { ProjectImport } from "./ProjectImport";
 import { openPrint } from "../print";
 import { PROJECT_TYPES } from "../constants";
 import { quoteAmount, quoteFromGrid } from "../quoteImport";
@@ -59,6 +60,7 @@ export function ProjectList() {
   const { data, error, loading } = list;
   // 新增時預先帶入的內容（從行事曆點某一天新增，就帶入活動日期）；null = 沒在新增
   const [creating, setCreating] = useState<any | null>(null);
+  const [pasting, setPasting] = useState(false);
   const [view, setView] = useState(() => localStorage.getItem("impr_project_view") || "list");
   const switchView = (v: string) => { setView(v); localStorage.setItem("impr_project_view", v); };
   // 新專案的工作從哪來：template 參考工作、copy 其他專案、file Excel、none 先不加
@@ -110,6 +112,7 @@ export function ProjectList() {
           <button className={view === "list" ? "on" : ""} onClick={() => switchView("list")}>列表</button>
           <button className={view === "calendar" ? "on" : ""} onClick={() => switchView("calendar")}>行事曆</button>
         </div>
+        {lk.can("admin", "manager") && <button className="btn" disabled={!data} onClick={() => setPasting(true)}>貼上清單</button>}
         <button className="btn primary" onClick={() => openCreate({})}>＋ 新增專案</button>
       </>}>
       <div className="toolbar">
@@ -135,6 +138,7 @@ export function ProjectList() {
         { key: "progress", label: "完成", num: true, render: p => p.stats.done + "/" + p.stats.total },
         { key: "margin", label: "毛利", num: true, hideSm: true, render: p => p.margin_rate != null ? <span className={p.margin_alert ? "red" : ""}>{pct(p.margin_rate)}</span> : "—" },
       ]} empty="沒有符合的專案。" />}
+      {pasting && <ProjectImport projects={data || []} onClose={() => setPasting(false)} onDone={() => { setPasting(false); list.reload(); lk.refresh(["projects"]); }} />}
       {creating && (
         <Modal title={"新增專案" + (creating.start_date ? "（" + creating.start_date + "）" : "")} onClose={() => setCreating(null)}>
           <RecordForm fields={projectFields(newContacts.contacts, "new").concat(lk.can("admin", "manager", "accountant") ? FINANCE_FIELDS : [])} initial={undefined} seed={creating}

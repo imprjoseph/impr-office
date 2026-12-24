@@ -394,4 +394,21 @@ module.exports = (test, { assert }) => {
     assert.strictEqual(mk({ name: '丁案' }).code, 'EVT-2027-1201');
     assert.ok(app.repo_('audit_log').findAll().some(x => x.action === 'project.changeCode' && x.entity_id === a.id));
   });
+  test('[專案] 貼上清單批次建立：依清單編號、同名不同號可並存、已有的只改編號；錯一列整批不寫', ({ call }) => {
+    const old = call('hazel', 'project.create', { record: { name: '6G 研討會', start_date: '2026-05-01' } }).project;
+    const n = () => call('mgr', 'project.list').length;
+    assert.throws(() => call('mgr', 'project.importMany', { rows: [{ code: '1', name: '甲' }, { code: '1', name: '乙' }] }), /重複/);
+    assert.strictEqual(n(), 1);
+    assert.throws(() => call('hazel', 'project.importMany', { rows: [{ code: '1', name: '甲' }] }), /權限/);
+    const r = call('mgr', 'project.importMany', { rows: [
+      { code: '11501006', name: '6G研討會', id: old.id }, { code: '11501001', name: '園遊會', closed: true },
+      { code: '11501015', name: '國際研討會' }, { code: '11601006', name: '國際研討會' }] });
+    assert.deepStrictEqual(r, { created: 3, updated: 1 });
+    const list = call('mgr', 'project.list');
+    const by = c => list.find(p => p.code === c);
+    assert.strictEqual(list.length, 4);
+    assert.deepStrictEqual([by('11501006').id, by('11501006').name, by('11501006').pm_account], [old.id, '6G 研討會', 'hazel']);
+    assert.deepStrictEqual([by('11501001').stage, by('11601006').stage, by('11601006').pm_account], ['已結案', '規劃中', null]);
+    assert.throws(() => call('mgr', 'project.importMany', { rows: [{ code: '11601006', name: '又一次' }] }), /已經給/);
+  });
 };
