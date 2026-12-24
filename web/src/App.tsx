@@ -73,7 +73,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
     { path: "resources", label: "資材與知識", icon: Package, roles: INTERNAL },
     { path: "downloads", label: "範本下載", icon: Download, roles: INTERNAL },
   ] },
-  { group: "管理", items: [{ path: "admin", label: "系統設定", icon: Settings, roles: ["admin"] }] },
+  { group: "管理", items: [{ path: "admin", label: "系統設定", icon: Settings, roles: ["admin", "manager"] }] },
 ];
 
 function useHash(): string[] {

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { call, logout } from "../api";
-import { CrudPage, Loading, Modal, Page, Table, Tabs, todayIso, useAction, useLoad } from "../ui";
+import { CrudPage, Loading, Modal, Page, Table, Tabs, todayIso, useAction, useLoad, useLookups } from "../ui";
 import { PROJECT_TYPES } from "../constants";
 import { SheetFile } from "../SheetFile";
 import { currentWork, workTemplate } from "../importTemplates";
@@ -8,10 +8,13 @@ import { FIELD_LABEL, TemplateRow, templatesFromGrid } from "../templateImport";
 import { Grid, downloadXlsx } from "../xlsx";
 
 export default function Admin({ start }: { start?: string }) {
-  const [tab, setTab] = useState(start === "templates" ? "templates" : "settings");
+  const lk = useLookups();
+  // 主管只管工作範本；其他設定（帳號、稽核、設定值…）只有管理者看得到
+  const admin = lk.can("admin");
+  const [tab, setTab] = useState(!admin || start === "templates" ? "templates" : "settings");
   return (
     <>
-      <Tabs tabs={[["settings", "設定值"], ["migrate", "搬舊資料"], ["templates", "工作範本"], ["holidays", "假日"], ["devices", "打卡設備"], ["accounts", "帳號資料"], ["audit", "稽核紀錄"], ["ai", "AI 用量"]]} value={tab} onChange={setTab} />
+      {admin && <Tabs tabs={[["settings", "設定值"], ["migrate", "搬舊資料"], ["templates", "工作範本"], ["holidays", "假日"], ["devices", "打卡設備"], ["accounts", "帳號資料"], ["audit", "稽核紀錄"], ["ai", "AI 用量"]]} value={tab} onChange={setTab} />}
       {tab === "settings" && <Settings />}
       {tab === "migrate" && <Migrate />}
       {tab === "templates" && <CrudPage title="工作範本（T-60）" sub="新專案或標案得標時，依活動日期自動產生這些工作；offset 以活動日為 T 日，T-60 填 -60。「適用類型」空白是通用工作（每種活動都會產生），有勾選的只在該類型的專案產生。" prefix="template" canWrite
