@@ -165,7 +165,7 @@ export default function Expenses() {
     approver: ["approved", "paid"].includes(e.status) && e.approver_account ? lk.nameOf(e.approver_account) : "", draft: ["draft", "rejected"].includes(e.status),
     lines: itemsOf(e).flatMap(r => {
       const allocs = allocsOf(r), base = { date: claimDateOf(e), item: r.item, note: r.note };
-      return allocs.length ? allocs.map(a => ({ ...base, project: lk.projectName(a.project_id), amount: Number(a.amount) || 0 })) : [{ ...base, project: "不掛專案", amount: rowTotal(r) }];
+      return allocs.length ? allocs.map(a => ({ ...base, code: lk.projects.find(p => p.id === a.project_id)?.code || "", project: lk.projectName(a.project_id), amount: Number(a.amount) || 0 })) : [{ ...base, code: "", project: "不掛專案", amount: rowTotal(r) }];
     }),
   });
   // 整份清單只印已送出的，草稿和退回的不算完成
@@ -273,7 +273,7 @@ export default function Expenses() {
       {submitted && (
         <Modal title="請款已送出" onClose={() => setSubmitted(null)}>
           <p>「{submitted.description}」{money(submitted.amount)} 元，等待主管核准。</p>
-          <p className="muted">需要紙本的話，可以現在列印請款清單（日期、案名、項目、金額）；之後打開這筆請款也能印。</p>
+          <p className="muted">需要紙本的話，可以現在列印請款清單（日期、案件編號、案名、項目、金額）；之後打開這筆請款也能印。</p>
           <div className="modal-foot">
             <button className="btn" onClick={() => setSubmitted(null)}>不用列印</button>
             <button className="btn primary" onClick={() => { if (printClaims([forPrint(submitted)])) setSubmitted(null); }}>列印清單</button>
