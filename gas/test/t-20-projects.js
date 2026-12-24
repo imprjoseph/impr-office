@@ -244,6 +244,32 @@ module.exports = (test, { assert }) => {
     assert.throws(() => call('hazel', 'task.copyPreview', { project_id: src.id, from_project_id: src.id }), /其他專案/);
     assert.throws(() => call('pt1', 'task.copyPreview', args), e => e.code === 'FORBIDDEN_ERROR');
   });
+  test('[專案] 新增專案時直接複製其他專案：取消的不帶、日期平移；來源不存在時專案也不建立', ({ app, call }) => {
+    const src = call('hazel', 'project.create', { record: { name: '舊案', start_date: '2027-03-31' } }).project;
+    call('hazel', 'task.create', { project_id: src.id, record: { title: '主視覺', due_date: '2027-03-01', status: '已完成' } });
+    call('hazel', 'task.create', { project_id: src.id, record: { title: '不做了', status: '取消' } });
+    const r = call('amy', 'project.create', { record: { name: '新案', start_date: '2027-04-30' }, copyFrom: src.id });
+    assert.deepStrictEqual(r.tasks.map(t => [t.title, t.due_date, t.status, t.owner_account]), [['主視覺', '2027-03-31', '未開始', 'amy']]);
+    assert.throws(() => call('amy', 'project.create', { record: { name: '壞來源' }, copyFrom: 'prj_nope' }), /找不到要複製的專案/);
+    assert.ok(!app.repo_('projects').findAll().some(p => p.name === '壞來源'));
+  });
+  test('[專案] 匯入工作：同名略過、沒負責人給 PM、已完成記時間；有一列不對整批不寫；新增專案時可一起匯入', ({ app, call }) => {
+    const { project } = call('hazel', 'project.create', { record: { name: '匯入案' } });
+    call('hazel', 'task.create', { project_id: project.id, record: { title: '簽約' } });
+    const go = tasks => call('hazel', 'task.importMany', { project_id: project.id, tasks });
+    assert.throws(() => go([{ title: '好的' }, { title: '' }]), /第 2 項缺少/);
+    assert.throws(() => go([{ title: '好的' }, { title: '壞日期', due_date: '3/1' }]), /日期格式/);
+    assert.throws(() => go([{ title: '好的', project_id: 'x' }]), /不接受欄位/);
+    assert.throws(() => go([]), /沒有可以匯入/);
+    assert.strictEqual(call('hazel', 'project.get', { id: project.id }).tasks.length, 1);
+    const made = go([{ title: '簽 約' }, { title: '場勘', owner_account: 'amy', due_date: '2027-03-01' }, { title: '報價', status: '已完成' }]);
+    assert.deepStrictEqual(made.map(t => [t.title, t.owner_account, t.status, !!t.done_at]), [['場勘', 'amy', '未開始', false], ['報價', 'hazel', '已完成', true]]);
+    const r = call('amy', 'project.create', { record: { name: '一起匯入' }, tasks: [{ title: 'A' }, { title: 'B' }] });
+    assert.strictEqual(r.tasks.length, 2);
+    assert.throws(() => call('amy', 'project.create', { record: { name: '匯入失敗' }, tasks: [{ title: 'A', status: '亂填' }] }), /未知的狀態/);
+    assert.ok(!app.repo_('projects').findAll().some(p => p.name === '匯入失敗'));
+    assert.throws(() => call('pt1', 'task.importMany', { project_id: project.id, tasks: [{ title: 'A' }] }), e => e.code === 'FORBIDDEN_ERROR');
+  });
   test('[專案] 只有一個客戶欄：選客戶自動帶名稱、清掉也清名稱；舊資料只有名稱時自動對上同名客戶', ({ call, app }) => {
     const c = call('hazel', 'client.create', { record: { name: '數位發展部' } });
     const p = call('hazel', 'project.create', { record: { name: '數位論壇', client_id: c.id } }).project;

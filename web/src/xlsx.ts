@@ -47,8 +47,10 @@ function colIndex(ref: string): number {
   return letters.split("").reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
 }
 
-/** 讀出每個工作表；表頭取「第一列有 3 格以上有值」的那一列，之後的每列轉成 { 表頭: 值 }。 */
-export async function readXlsx(file: File): Promise<SheetRows[]> {
+/** 一張工作表的原始格子：grid[列][欄]，列序和 Excel 一致（空列是空陣列）；merges 是直向合併的儲存格。 */
+export interface Grid { name: string; grid: string[][]; merges: { c: number; r1: number; r2: number }[] }
+
+export async function readGrids(file: File): Promise<Grid[]> {
   const files = await unzip(await file.arrayBuffer());
   const shared = Array.from(xml(files["xl/sharedStrings.xml"]).getElementsByTagName("si")).map(texts);
   const rels: Record<string, string> = {};
@@ -59,7 +61,8 @@ export async function readXlsx(file: File): Promise<SheetRows[]> {
     const target = rels[rid] || "";
     const path = target.startsWith("/") ? target.slice(1) : "xl/" + target.replace(/^\.\//, "");
     const doc = xml(files[path]);
-    const grid: string[][] = Array.from(doc.getElementsByTagName("row")).map(row => {
+    const grid: string[][] = [];
+    Array.from(doc.getElementsByTagName("row")).forEach(row => {
       const cells: string[] = [];
       Array.from(row.getElementsByTagName("c")).forEach(c => {
         const t = c.getAttribute("t");
@@ -68,17 +71,30 @@ export async function readXlsx(file: File): Promise<SheetRows[]> {
         if (t === "s") val = shared[Number(val)] || "";
         cells[colIndex(c.getAttribute("r") || "A")] = val.trim();
       });
-      return Array.from(cells, x => x || "");
-    }).filter(r => r.some(x => x));
+      grid[(Number(row.getAttribute("r")) || grid.length + 1) - 1] = Array.from(cells, x => x || "");
+    });
+    const merges = Array.from(doc.getElementsByTagName("mergeCell")).map(m => {
+      const [a, b] = (m.getAttribute("ref") || "").split(":");
+      const row = (ref?: string) => Number((ref || "").replace(/\D/g, "")) - 1;
+      return { c: colIndex(a), r1: row(a), r2: row(b || a) };
+    }).filter(m => m.r2 > m.r1);
+    return { name: s.getAttribute("name") || "", grid: Array.from(grid, r => r || []), merges };
+  });
+}
+
+/** 讀出每個工作表；表頭取「第一列有 3 格以上有值」的那一列，之後的每列轉成 { 表頭: 值 }。 */
+export async function readXlsx(file: File): Promise<SheetRows[]> {
+  return (await readGrids(file)).map(({ name, grid: all }) => {
+    const grid = all.filter(r => r.some(x => x));
     const hi = grid.findIndex(r => r.filter(Boolean).length >= 3);
-    if (hi < 0) return { name: s.getAttribute("name") || "", header: [], rows: [] };
+    if (hi < 0) return { name, header: [], rows: [] };
     const header = grid[hi].map(h => h.trim());
     const rows = grid.slice(hi + 1).map(r => {
       const o: Record<string, string> = {};
       header.forEach((h, i) => { if (h && r[i]) o[h] = r[i]; });
       return o;
     }).filter(o => Object.keys(o).length);
-    return { name: s.getAttribute("name") || "", header, rows };
+    return { name, header, rows };
   });
 }
 

@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { SurveyBanner, Surveys } from "./Survey";
 import { call } from "../api";
 import { MeetingList } from "./Meetings";
+import { TASK_SHEET_HEADER, TaskRow, tasksFromGrid } from "../taskImport";
+import { Grid, downloadXlsx, readGrids } from "../xlsx";
 import { Badge, Field, Loading, Modal, Page, RecordForm, SavingBadge, Table, Tabs, money, pct, shortDate, todayIso, useAction, useListSave, useLoad, preload, useLookups, useSaveQueue } from "../ui";
 
 // 活動類型：和後端 PROJECT_TYPES 一致（「頒獎典禮」已改為「典禮」）
@@ -51,7 +53,15 @@ export function ProjectList() {
   const [creating, setCreating] = useState<any | null>(null);
   const [view, setView] = useState(() => localStorage.getItem("impr_project_view") || "list");
   const switchView = (v: string) => { setView(v); localStorage.setItem("impr_project_view", v); };
-  const [applyTemplate, setApplyTemplate] = useState(true);
+  // 新專案的工作從哪來：template 參考工作、copy 其他專案、file Excel、none 先不加
+  const [source, setSource] = useState("template");
+  const [copyFrom, setCopyFrom] = useState("");
+  const [keepOwners, setKeepOwners] = useState(false);
+  const [sheet, setSheet] = useState<Grid | null>(null);
+  const [newStart, setNewStart] = useState("");
+  const opts = useLoad<any>(creating ? "project.options" : null);
+  const imported = sheet ? tasksFromGrid(sheet, { people: lk.people, options: opts.data, ref: newStart || todayIso() }) : [];
+  const openCreate = (seed: any) => { setCreating(seed); setNewType(""); setNewStart(seed.start_date || ""); setSource("template"); setCopyFrom(""); setKeepOwners(false); setSheet(null); };
   const [newType, setNewType] = useState("");
   const newContacts = useClientContacts(null);
   const templates = useLoad<any[]>(creating ? "template.list" : null);
@@ -76,7 +86,10 @@ export function ProjectList() {
     (!year || yearOf(p) === year) && (!ptype || (p.project_type || "其他") === ptype) &&
     (!q || (p.name + p.code + (p.client_name || "")).toLowerCase().includes(q.toLowerCase())));
   const create = async (values: any) => {
-    const r = await run(() => call<any>("project.create", { record: values, applyTemplate }), "已建立專案");
+    if (source === "copy" && !copyFrom) { alert("請選擇要複製的專案"); return; }
+    if (source === "file" && !imported.length) { alert("請先選擇要匯入的 Excel 檔"); return; }
+    const from = source === "copy" ? { copyFrom, keepOwners } : source === "file" ? { tasks: imported.map(t => t.record) } : { applyTemplate: source === "template" };
+    const r = await run(() => call<any>("project.create", { record: values, ...from }), "已建立專案");
     if (!r) return;
     setCreating(null); lk.refresh(["projects"]);
     // 行事曆上新增的留在行事曆，看得到排進去的位置；列表上新增的直接進專案
@@ -89,7 +102,7 @@ export function ProjectList() {
           <button className={view === "list" ? "on" : ""} onClick={() => switchView("list")}>列表</button>
           <button className={view === "calendar" ? "on" : ""} onClick={() => switchView("calendar")}>行事曆</button>
         </div>
-        <button className="btn primary" onClick={() => setCreating({})}>＋ 新增專案</button>
+        <button className="btn primary" onClick={() => openCreate({})}>＋ 新增專案</button>
       </>}>
       <div className="toolbar">
         <Tabs tabs={[["進行中", "進行中"], ["已結束", "已結束"], ["全部", "全部"]]} value={stage} onChange={setStage} />
@@ -104,7 +117,7 @@ export function ProjectList() {
         <input type="search" placeholder="搜尋名稱、編號、客戶" value={q} onChange={e => setQ(e.target.value)} aria-label="搜尋專案" />
       </div>
       <Loading error={error} loading={loading && !data} />
-      {data && view === "calendar" && <ProjectCalendar list={list} rows={rows} onAdd={date => setCreating({ start_date: date })} />}
+      {data && view === "calendar" && <ProjectCalendar list={list} rows={rows} onAdd={date => openCreate({ start_date: date })} />}
       {data && view === "list" && <Table rows={rows} onRow={p => { location.hash = "#/projects/" + p.id; }} onRowIntent={p => preload("project.get", { id: p.id })} columns={[
         { key: "light", label: "燈號", render: p => p.light ? <Badge text={p.light} /> : "—" },
         { key: "name", label: "專案", render: p => <><b>{p.name}</b><small className="muted block">{p.code}・{p.project_type || "其他"}・{p.client_name || "—"}</small></> },
@@ -118,11 +131,30 @@ export function ProjectList() {
         <Modal title={"新增專案" + (creating.start_date ? "（" + creating.start_date + "）" : "")} onClose={() => setCreating(null)}>
           <RecordForm fields={projectFields(newContacts.contacts).concat(lk.can("admin", "manager", "accountant") ? FINANCE_FIELDS : [])} initial={undefined} seed={creating}
             onSubmit={create} onCancel={() => setCreating(null)} busy={busy} submitLabel="建立"
-            onValuesChange={(name, v) => { if (name === "project_type") setNewType(v || ""); if (name === "client_id") newContacts.setClientId(v || null); }}
+            onValuesChange={(name, v) => { if (name === "project_type") setNewType(v || ""); if (name === "start_date") setNewStart(v || ""); if (name === "client_id") newContacts.setClientId(v || null); }}
             extra={<>
-              <label className="check"><input type="checkbox" checked={applyTemplate} onChange={e => setApplyTemplate(e.target.checked)} />
-                依活動類型代入參考工作項目（需填活動日期）</label>
-              {applyTemplate && templates.data && <p className="muted small" style={{ margin: "6px 0 0 26px" }}>
+              <label className="field" style={{ marginTop: 12 }}><span>工作項目</span>
+                <select value={source} onChange={e => setSource(e.target.value)}>
+                  <option value="template">依活動類型代入參考工作（需填活動日期）</option>
+                  <option value="copy">複製其他專案的工作</option>
+                  <option value="file">從 Excel 匯入</option>
+                  <option value="none">先不加</option>
+                </select></label>
+              {source === "copy" && <>
+                <div className="toolbar">
+                  <select className="btn" style={{ flex: "1 1 260px", minWidth: 0 }} value={copyFrom} onChange={e => setCopyFrom(e.target.value)} aria-label="要複製的專案">
+                    <option value="">請選擇專案</option>
+                    {copySources(data || [], newType).map(p => <option key={p.id} value={p.id}>{p.name}（{p.start_date ? p.start_date.replace(/-/g, "/") : "日期未定"}・{p.stats.total} 項）</option>)}
+                  </select>
+                  <OwnerSelect keep={keepOwners} onChange={setKeepOwners} />
+                </div>
+                <p className="muted small">全部工作都會複製，狀態從「未開始」起算，截止日依兩案的活動日期推算{!newStart && "；還沒填活動日期，截止日會是空白"}。只要其中幾項的話，可以先不加，建好後在專案裡用「複製其他專案」勾選。</p>
+              </>}
+              {source === "file" && <>
+                <TaskFile onSheet={setSheet} />
+                {sheet && <ImportSummary rows={imported} />}
+              </>}
+              {source === "template" && templates.data && <p className="muted small" style={{ margin: "6px 0 0" }}>
                 將產生 {common.length + typed.length} 項：每種專案都有的 {common.length} 項＋{newType || "其他（未選類型）"}適用的 {typed.length} 項
                 {!newType && "；選擇活動類型可換成該類型的參考工作"}
               </p>}
@@ -130,6 +162,20 @@ export function ProjectList() {
         </Modal>
       )}
     </Page>
+  );
+}
+
+/** 可以複製的專案：有工作的，同活動類型排前面，其餘照活動日期新到舊。 */
+function copySources(projects: any[], type?: string | null, exceptId?: string) {
+  const same = (p: any) => Number((p.project_type || "其他") === (type || "其他"));
+  return projects.filter(p => p.id !== exceptId && p.stats.total > 0).sort((a, b) => same(b) - same(a));
+}
+
+function OwnerSelect({ keep, onChange }: { keep: boolean; onChange: (keep: boolean) => void }) {
+  return (
+    <select className="btn" value={keep ? "keep" : "pm"} onChange={e => onChange(e.target.value === "keep")} aria-label="負責人">
+      <option value="pm">負責人：本專案 PM</option><option value="keep">負責人：沿用原專案</option>
+    </select>
   );
 }
 
@@ -234,6 +280,7 @@ function Tasks({ project, tasks, options, reload }: { project: any; tasks: any[]
   const [filter, setFilter] = useState("open");
   const [importing, setImporting] = useState(false);
   const [copying, setCopying] = useState(false);
+  const [fromFile, setFromFile] = useState(false);
   const { busy, run } = useAction();
   // 狀態與進度改動先顯示在畫面上，停手 1.5 秒後一次寫入
   const queue = useSaveQueue("task.updateMany", reload);
@@ -268,17 +315,20 @@ function Tasks({ project, tasks, options, reload }: { project: any; tasks: any[]
         {(queue.waiting > 0 || queue.saving > 0) && <span className="muted small save-state">{queue.saving > 0 ? "儲存中…" : queue.waiting + " 項待儲存"}</span>}
         <button className="btn" onClick={() => setImporting(true)}>代入參考工作</button>
         <button className="btn" onClick={() => setCopying(true)}>複製其他專案</button>
+        <button className="btn" onClick={() => setFromFile(true)}>從 Excel 匯入</button>
         <button className="btn primary" onClick={() => setEditing(null)}>＋ 新增工作</button>
       </div>
       {tasks.length === 0 && (
         <div className="card hint-card">
           <b>這個專案還沒有工作。</b>
-          <span className="muted">可以依活動類型「{project.project_type || "其他"}」代入參考工作項目，或複製以前類似專案的工作，再勾選要用的。</span>
+          <span className="muted">可以依活動類型「{project.project_type || "其他"}」代入參考工作項目，複製以前類似專案的工作，或從 Excel 匯入，再勾選要用的。</span>
           <button className="btn primary" onClick={() => setImporting(true)}>代入參考工作</button>
           <button className="btn" onClick={() => setCopying(true)}>複製其他專案</button>
+          <button className="btn" onClick={() => setFromFile(true)}>從 Excel 匯入</button>
         </div>
       )}
       {importing && <TemplateImport project={project} onClose={() => setImporting(false)} onDone={() => { setImporting(false); reload(); }} />}
+      {fromFile && <TaskImport project={project} tasks={tasks} options={options} onClose={() => setFromFile(false)} onDone={() => { setFromFile(false); reload(); }} />}
       {copying && <TaskCopy project={project} onClose={() => setCopying(false)} onDone={() => { setCopying(false); reload(); }} />}
       <Table rows={rows} onRow={t => setEditing(t)} empty="沒有工作。" columns={[
         { key: "light", label: "燈號", render: t => <Badge text={t.light} /> },
@@ -351,11 +401,8 @@ function TaskCopy({ project, onClose, onDone }: { project: any; onClose: () => v
   const list = useLoad<any[]>("project.list");
   const [q, setQ] = useState("");
   const [from, setFrom] = useState<any | null>(null);
-  // 同活動類型的排前面，其餘照活動日期新到舊
-  const sameType = (p: any) => (p.project_type || "其他") === (project.project_type || "其他");
-  const rows = (list.data || []).filter(p => p.id !== project.id && p.stats.total > 0 &&
-    (!q || (p.name + p.code + (p.client_name || "")).toLowerCase().includes(q.toLowerCase())))
-    .sort((a, b) => Number(sameType(b)) - Number(sameType(a)));
+  const rows = copySources(list.data || [], project.project_type, project.id)
+    .filter(p => !q || (p.name + p.code + (p.client_name || "")).toLowerCase().includes(q.toLowerCase()));
   return (
     <Modal title={from ? "複製「" + from.name + "」的工作" : "複製其他專案的工作"} onClose={onClose} wide>
       {from ? <TaskCopyPick key={from.id} project={project} from={from} onBack={() => setFrom(null)} onDone={onDone} /> : <>
@@ -403,9 +450,7 @@ function TaskCopyPick({ project, from, onBack, onDone }: { project: any; from: a
           {data.start_date ? "原專案" : "這個專案"}沒有填活動日期，無法推算截止日，複製後截止日會是空白。{!data.start_date && "建議先到「編輯專案」填活動日期。"}</p>}
         <div className="toolbar"><button className="btn small" onClick={() => all(true)}>全選</button><button className="btn small" onClick={() => all(false)}>全不選</button>
           <span className="muted small">已選 {chosen.length} 項</span><span className="spacer" />
-          <select className="btn" value={keepOwners ? "keep" : "pm"} onChange={e => setKeepOwners(e.target.value === "keep")} aria-label="負責人">
-            <option value="pm">負責人：本專案 PM</option><option value="keep">負責人：沿用原專案</option>
-          </select></div>
+          <OwnerSelect keep={keepOwners} onChange={setKeepOwners} /></div>
         <div className="table-wrap"><table><thead><tr><th></th><th>截止</th><th>分類</th><th>工作項目</th><th className="hide-sm">負責人</th></tr></thead>
           <tbody>{items.map(i => (
             <tr key={i.id} className={i.exists ? "muted" : "clickable"} onClick={() => !i.exists && toggle(i.id)}>
@@ -422,6 +467,95 @@ function TaskCopyPick({ project, from, onBack, onDone }: { project: any; from: a
         <button className="btn primary" disabled={busy || !chosen.length} onClick={add}>{busy ? "複製中…" : "複製 " + chosen.length + " 項工作"}</button>
       </div>
     </>
+  );
+}
+
+/** 選 Excel 檔與工作表。檔案在瀏覽器裡讀，不上傳到別的地方。 */
+function TaskFile({ onSheet }: { onSheet: (g: Grid | null) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [name, setName] = useState("");
+  const [sheets, setSheets] = useState<Grid[]>([]);
+  const [at, setAt] = useState(0);
+  const [err, setErr] = useState("");
+  const pick = async (f?: File) => {
+    if (input.current) input.current.value = "";
+    if (!f) return;
+    setErr(""); setName(f.name); setSheets([]); onSheet(null);
+    try {
+      const all = (await readGrids(f)).filter(g => tasksFromGrid(g, { people: [], options: null, ref: todayIso() }).length);
+      if (!all.length) { setErr("找不到工作項目。表頭要有「工作項目」這一欄，可以先下載範例檔對照。"); return; }
+      setSheets(all); setAt(0); onSheet(all[0]);
+    } catch (e) { setErr((e as Error).message || "讀不到這個檔案，請確認是 .xlsx"); }
+  };
+  const sample = () => downloadXlsx("工作匯入範例.xlsx", [{ name: "工作", header: TASK_SHEET_HEADER, widths: [32, 14, 12, 12, 14, 14, 10, 12, 36],
+    rows: [["（範例）完成主視覺初稿", "視覺設計", "", "", { date: todayIso() }, { date: todayIso() }, "高", "未開始", "匯入前請刪掉這一列"]] }]);
+  return (
+    <>
+      <div className="toolbar">
+        <button type="button" className="btn" onClick={() => input.current?.click()}>{name ? "換一個檔案" : "選擇 Excel 檔"}</button>
+        <input ref={input} type="file" accept=".xlsx" hidden onChange={e => pick(e.target.files?.[0])} />
+        {name && <span className="muted small">{name}</span>}
+        {sheets.length > 1 && <select className="btn" value={at} onChange={e => { const i = Number(e.target.value); setAt(i); onSheet(sheets[i]); }} aria-label="工作表">
+          {sheets.map((g, i) => <option key={i} value={i}>工作表：{g.name}</option>)}</select>}
+        <span className="spacer" />
+        <button type="button" className="btn small" onClick={sample}>下載範例檔</button>
+      </div>
+      {err && <p className="error">{err}</p>}
+    </>
+  );
+}
+
+function ImportSummary({ rows }: { rows: TaskRow[] }) {
+  const bad = rows.filter(r => r.notes.length);
+  return (
+    <div className="small">
+      <p className="muted">讀到 {rows.length} 項工作：{rows.slice(0, 5).map(r => r.record.title).join("、")}{rows.length > 5 ? "…" : ""}。沒寫負責人的由 PM 負責。</p>
+      {bad.length > 0 && <details><summary>{bad.length} 項有欄位對不上，仍會匯入</summary>
+        <ul>{bad.map(r => <li key={r.key}>{r.record.title}：{r.notes.join("；")}</li>)}</ul></details>}
+    </div>
+  );
+}
+
+/** 從 Excel 匯入工作到既有專案：先預覽、勾選，已有的同名工作不會重複。 */
+function TaskImport({ project, tasks, options, onClose, onDone }: { project: any; tasks: any[]; options: any; onClose: () => void; onDone: () => void }) {
+  const lk = useLookups();
+  const [sheet, setSheet] = useState<Grid | null>(null);
+  const [off, setOff] = useState<Record<string, boolean>>({});
+  const { busy, run } = useAction();
+  const key = (s: string) => s.replace(/\s/g, "").toLowerCase();
+  const have = new Set(tasks.map(t => key(t.title)));
+  const rows = sheet ? tasksFromGrid(sheet, { people: lk.people, options, ref: project.start_date || todayIso() }).map(r => ({ ...r, exists: have.has(key(r.record.title)) })) : [];
+  const chosen = rows.filter(r => !r.exists && !off[r.key]);
+  const toggle = (k: string) => setOff(o => ({ ...o, [k]: !o[k] }));
+  const add = async () => {
+    const r = await run(() => call<any[]>("task.importMany", { project_id: project.id, tasks: chosen.map(c => c.record) }), "已匯入 " + chosen.length + " 項工作");
+    if (r) onDone();
+  };
+  return (
+    <Modal title="從 Excel 匯入工作" onClose={onClose} wide>
+      <p className="muted small">表頭要有「工作項目」；分類、負責人、截止日、重要性、狀態、備註有寫就一起帶入。沒寫負責人的由 PM 負責。</p>
+      <TaskFile onSheet={g => { setSheet(g); setOff({}); }} />
+      {sheet && <>
+        <div className="toolbar"><button className="btn small" onClick={() => setOff({})}>全選</button>
+          <button className="btn small" onClick={() => setOff(Object.fromEntries(rows.map(r => [r.key, true])))}>全不選</button>
+          <span className="muted small">已選 {chosen.length} 項</span></div>
+        <div className="table-wrap"><table><thead><tr><th></th><th>截止</th><th>分類</th><th>工作項目</th><th className="hide-sm">負責人</th><th className="hide-sm">狀態</th></tr></thead>
+          <tbody>{rows.map(r => (
+            <tr key={r.key} className={r.exists ? "muted" : "clickable"} onClick={() => !r.exists && toggle(r.key)}>
+              <td><input type="checkbox" disabled={r.exists} checked={!r.exists && !off[r.key]} onChange={() => toggle(r.key)} onClick={e => e.stopPropagation()} aria-label={r.record.title} /></td>
+              <td>{r.record.due_date ? shortDate(r.record.due_date) : "—"}</td>
+              <td>{r.record.category || "未分類"}</td>
+              <td>{r.record.title}{r.exists && <small className="block">已在專案中</small>}{r.notes.length > 0 && <small className="red block">{r.notes.join("；")}</small>}</td>
+              <td className="hide-sm">{lk.nameOf(r.record.owner_account || project.pm_account)}</td>
+              <td className="hide-sm">{r.record.status || "未開始"}</td>
+            </tr>
+          ))}</tbody></table></div>
+      </>}
+      <div className="modal-foot">
+        <button className="btn" onClick={onClose}>取消</button>
+        <button className="btn primary" disabled={busy || !chosen.length} onClick={add}>{busy ? "匯入中…" : "匯入 " + chosen.length + " 項工作"}</button>
+      </div>
+    </Modal>
   );
 }
 

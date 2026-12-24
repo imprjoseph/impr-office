@@ -77,6 +77,8 @@ const ProjectService = {
    * 呼叫端可能已持有 lock（標案轉專案），withScriptLock_ 可重入。
    */
   create(data, ctx, options) {
+    options = options || {};
+    const imported = options.tasks ? importTaskRows_(options.tasks) : [];
     // 管理者帳號不當 PM：管理者建專案時 PM 先空白，由同仁指派
     const record = fillClientContact_(syncClientName_(Object.assign({ stage: '規劃中', pm_account: ctx.role === ROLES.ADMIN ? null : ctx.account }, data)), null);
     assertPmNotAdmin_(record.pm_account);
@@ -86,11 +88,18 @@ const ProjectService = {
       const projects = repo_('projects').findAll({ includeDeleted: true });
       const dupe = projects.find(p => !p.is_deleted && normName_(p.name) === normName_(record.name));
       if (dupe) throw new AppError(ERROR_CODES.VALIDATION, '已經有同名的專案「' + dupe.name + '」（' + dupe.code + '）');
+      if (options.copyFrom && !repo_('projects').findById(options.copyFrom)) throw new AppError(ERROR_CODES.NOT_FOUND, '找不到要複製的專案');
       record.code = nextProjectCode_(projects.map(p => p.code), record.start_date || todayIso_());
       const project = repo_('projects').insert(record, ctx.account);
       let tasks = [];
-      if (options && options.applyTemplate && project.start_date) {
+      if (options.applyTemplate && project.start_date) {
         tasks = TaskService.createFromTemplates(project, ctx);
+      } else if (options.copyFrom) {
+        // 整份複製（原專案取消的不帶）；只要其中幾項的，建好後在專案裡用「複製其他專案」勾選
+        const ids = repo_('project_tasks').findWhere(t => t.project_id === options.copyFrom && t.status !== '取消').map(t => t.id);
+        tasks = TaskService.copyFromProject(project.id, options.copyFrom, ids, options.keepOwners === true, ctx);
+      } else if (imported.length) {
+        tasks = TaskService.importMany(project.id, imported, ctx);
       }
       return { project, tasks };
     });
@@ -247,6 +256,23 @@ const TaskService = {
         start_date: c.shift(t.start_date), due_date: c.shift(t.due_date),
         owner_account: (keepOwners && c.activeOwner(t.owner_account)) || c.project.pm_account || null,
         assistant_account: (keepOwners && c.activeOwner(t.assistant_account)) || null,
+      })), ctx);
+    });
+  },
+
+  /** 從 Excel 匯入（前端讀檔、對好欄位）：專案裡已有同名工作的略過；沒寫負責人的由 PM 負責。 */
+  importMany(projectId, rows, ctx) {
+    const records = importTaskRows_(rows);
+    return withScriptLock_(() => {
+      prefetch_(['projects', 'project_tasks']);
+      const project = repo_('projects').findById(projectId);
+      if (!project) throw new AppError(ERROR_CODES.NOT_FOUND, '找不到專案');
+      const have = {};
+      repo_('project_tasks').findWhere(t => t.project_id === projectId).forEach(t => { have[normName_(t.title)] = true; });
+      const now = nowIso_();
+      return this.insertMany_(records.filter(t => !have[normName_(t.title)]).map(t => Object.assign({}, t, {
+        project_id: projectId, owner_account: t.owner_account || project.pm_account || null,
+        done_at: TASK_DONE_STATUSES_.indexOf(t.status) !== -1 ? now : null,
       })), ctx);
     });
   },
@@ -465,6 +491,21 @@ function templatesFor_(project) {
   return sortBy_(repo_('task_templates').findAll().filter(t => templateAppliesTo_(t, type)), 'sort');
 }
 
+/** 匯入的工作先全部檢查過才寫，任何一列有問題就整批不寫。 */
+function importTaskRows_(rows) {
+  if (!rows.length) throw new AppError(ERROR_CODES.VALIDATION, '沒有可以匯入的工作');
+  if (rows.length > 300) throw new AppError(ERROR_CODES.VALIDATION, '一次最多匯入 300 項工作');
+  return rows.map((r, i) => {
+    const t = pickAllowed_(r, TASK_FIELDS_, '第 ' + (i + 1) + ' 項工作');
+    if (typeof t.title !== 'string' || !t.title.trim()) throw new AppError(ERROR_CODES.VALIDATION, '第 ' + (i + 1) + ' 項缺少工作項目');
+    ['start_date', 'due_date'].forEach(f => {
+      if (t[f] && !/^\d{4}-\d{2}-\d{2}$/.test(t[f])) throw new AppError(ERROR_CODES.VALIDATION, '「' + t.title + '」的日期格式不對：' + t[f]);
+    });
+    assertTaskValues_(t);
+    return t;
+  });
+}
+
 function copyContext_(projectId, fromId) {
   if (projectId === fromId) throw new AppError(ERROR_CODES.VALIDATION, '請選擇其他專案');
   prefetch_(['projects', 'project_tasks', 'people']);
@@ -575,7 +616,9 @@ function projectRoutes_() {
     'project.list': { roles: INTERNAL_ROLES_, prefetch: PROJECT_LIST_TABLES_, resultCache: { tables: PROJECT_LIST_TABLES_ }, handler: (p, ctx) => ProjectService.list(ctx) },
     'project.get': { roles: INTERNAL_ROLES_, prefetch: ['projects', 'people', 'clients', 'suppliers', 'supplier_bookings', 'project_tasks', 'meetings', 'budget_lines', 'site_surveys', 'project_changes', 'expense_claims', 'attendance', 'dispatch_assignments'], handler: (p, ctx) => ProjectService.get(requireString_(p, 'id'), ctx) },
     'project.create': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
-      ProjectService.create(pickAllowed_(p.record || {}, PROJECT_FIELDS_, '專案'), ctx, { applyTemplate: p.applyTemplate === true }) },
+      ProjectService.create(pickAllowed_(p.record || {}, PROJECT_FIELDS_, '專案'), ctx, {
+        applyTemplate: p.applyTemplate === true, copyFrom: p.copyFrom ? requireString_(p, 'copyFrom') : null, keepOwners: p.keepOwners === true,
+        tasks: p.tasks ? requireArray_(p, 'tasks') : null }) },
     'project.update': { roles: INTERNAL_ROLES_, handler: (p, ctx) => {
       const a = updateArgs_(p, PROJECT_FIELDS_, '專案');
       return ProjectService.update(a.id, a.expected, a.patch, ctx);
@@ -614,6 +657,8 @@ function projectRoutes_() {
     'task.copyFromProject': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
       TaskService.copyFromProject(requireString_(p, 'project_id'), requireString_(p, 'from_project_id'),
         requireArray_(p, 'task_ids').map(String), p.keep_owners === true, ctx) },
+    'task.importMany': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
+      TaskService.importMany(requireString_(p, 'project_id'), requireArray_(p, 'tasks'), ctx) },
     'task.addFromTemplates': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
       TaskService.addFromTemplates(requireString_(p, 'project_id'), requireArray_(p, 'template_ids').map(String), ctx) },
     'meeting.create': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
