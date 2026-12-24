@@ -1,16 +1,21 @@
 import { useState } from "react";
 import { call, logout } from "../api";
-import { CrudPage, Loading, Page, Table, Tabs, useAction, useLoad } from "../ui";
-import { PROJECT_TYPES } from "./Projects";
+import { CrudPage, Loading, Modal, Page, Table, Tabs, todayIso, useAction, useLoad } from "../ui";
+import { PROJECT_TYPES } from "../constants";
+import { SheetFile } from "../SheetFile";
+import { currentWork, workTemplate } from "../importTemplates";
+import { FIELD_LABEL, TemplateRow, templatesFromGrid } from "../templateImport";
+import { Grid, downloadXlsx } from "../xlsx";
 
-export default function Admin() {
-  const [tab, setTab] = useState("settings");
+export default function Admin({ start }: { start?: string }) {
+  const [tab, setTab] = useState(start === "templates" ? "templates" : "settings");
   return (
     <>
       <Tabs tabs={[["settings", "設定值"], ["migrate", "搬舊資料"], ["templates", "工作範本"], ["holidays", "假日"], ["devices", "打卡設備"], ["accounts", "帳號資料"], ["audit", "稽核紀錄"], ["ai", "AI 用量"]]} value={tab} onChange={setTab} />
       {tab === "settings" && <Settings />}
       {tab === "migrate" && <Migrate />}
-      {tab === "templates" && <CrudPage title="工作範本（T-60）" sub="新專案或標案得標時，依活動日期自動產生這些工作；offset 以活動日為 T 日，T-60 填 -60。「適用類型」空白是通用工作（每種活動都會產生），有勾選的只在該類型的專案產生。" prefix="template" canWrite fields={[
+      {tab === "templates" && <CrudPage title="工作範本（T-60）" sub="新專案或標案得標時，依活動日期自動產生這些工作；offset 以活動日為 T 日，T-60 填 -60。「適用類型」空白是通用工作（每種活動都會產生），有勾選的只在該類型的專案產生。" prefix="template" canWrite
+        actions={(rows, reload) => <TemplateTools rows={rows} reload={reload} />} fields={[
         { name: "category", label: "工作分類", required: true }, { name: "title", label: "標準工作項目", required: true, full: true },
         { name: "offset_days", label: "期限（T 日加減天數）", type: "number", required: true }, { name: "priority", label: "重要性", type: "select", options: ["關鍵", "高", "中", "低"] },
         { name: "role", label: "建議負責角色" }, { name: "sort", label: "排序", type: "number" },
@@ -33,6 +38,69 @@ export default function Admin() {
       {tab === "audit" && <Audit />}
       {tab === "ai" && <AiUsage />}
     </>
+  );
+}
+
+const tDay = (n: any) => (n === undefined || n === null ? "—" : "T" + (n >= 0 ? "+" : "") + n);
+const showValue = (f: string, v: any) => (f === "offset_days" ? tDay(v) : f === "project_types" ? v || "通用" : v || v === 0 ? String(v) : "空白");
+
+function TemplateTools({ rows, reload }: { rows: any[] | null; reload: () => void }) {
+  const [open, setOpen] = useState(false);
+  return <>
+    <button className="btn" disabled={!rows} onClick={() => downloadXlsx("工作範本_" + todayIso() + ".xlsx", currentWork(rows || []))}>匯出 Excel</button>
+    <button className="btn" disabled={!rows} onClick={() => setOpen(true)}>從 Excel 匯入</button>
+    {open && <TemplateImport existing={rows || []} onClose={() => setOpen(false)} onDone={() => { setOpen(false); reload(); }} />}
+  </>;
+}
+
+/** 工作範本整批匯入：先預覽哪些新增、哪些更新（列出改了什麼），勾選後一次寫入。 */
+function TemplateImport({ existing, onClose, onDone }: { existing: any[]; onClose: () => void; onDone: () => void }) {
+  const [sheet, setSheet] = useState<Grid | null>(null);
+  const [off, setOff] = useState<Record<string, boolean>>({});
+  const { busy, run } = useAction();
+  const rows = sheet ? templatesFromGrid(sheet, existing) : [];
+  const can = (r: TemplateRow) => r.kind === "new" || r.kind === "update";
+  const chosen = rows.filter(r => can(r) && !off[r.key]);
+  // 沒有變動的只算數量、不列出；無法匯入的排最前面，才不會被淹沒
+  const order = ["error", "update", "new"];
+  const shown = rows.filter(r => r.kind !== "same").sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
+  const count = (k: TemplateRow["kind"], list = rows) => list.filter(r => r.kind === k).length;
+  const toggle = (k: string) => setOff(o => ({ ...o, [k]: !o[k] }));
+  const add = async () => {
+    const r = await run(() => call<any>("template.importMany", { rows: chosen.map(c => c.kind === "update" ? { id: c.current.id, expectedUpdatedAt: c.current.updated_at, patch: c.patch } : { record: c.record }) }),
+      "已新增 " + count("new", chosen) + " 項、更新 " + count("update", chosen) + " 項工作範本");
+    if (r) onDone();
+  };
+  return (
+    <Modal title="從 Excel 匯入工作範本" onClose={onClose} wide="x">
+      <p className="muted small">分類和項目都相同的更新原本那筆，沒有的新增；空白格保留原本內容，檔案裡沒有的範本不會被刪除。只影響之後建立或代入的工作，已經在專案裡的不變。</p>
+      <SheetFile onSheet={g => { setSheet(g); setOff({}); }} accepts={g => templatesFromGrid(g, []).length > 0} template={workTemplate}
+        missing="找不到工作範本。表頭要有「標準工作項目」，還要有「工作分類」或「期限」，可以下載匯入範本來填（範本裡的範例列不會匯入）。" />
+      {sheet && <>
+        <div className="toolbar"><button className="btn small" onClick={() => setOff({})}>全選</button>
+          <button className="btn small" onClick={() => setOff(Object.fromEntries(rows.map(r => [r.key, true])))}>全不選</button>
+          <span className="small">新增 {count("new")}・更新 {count("update")}・沒有變動 {count("same")}{count("error") > 0 && <span className="red">・無法匯入 {count("error")}</span>}</span></div>
+        {!shown.length && <p className="muted">檔案內容和系統裡的完全相同，不需要匯入。</p>}
+        {shown.length > 0 && <div className="table-wrap"><table><thead><tr><th></th><th>動作</th><th>期限</th><th>分類</th><th>工作項目</th><th className="hide-sm">重要性</th><th className="hide-sm">適用類型</th></tr></thead>
+          <tbody>{shown.map(r => {
+            const v = { ...(r.current || {}), ...r.record };
+            return (
+              <tr key={r.key} className={can(r) ? "clickable" : "muted"} onClick={() => can(r) && toggle(r.key)}>
+                <td><input type="checkbox" disabled={!can(r)} checked={can(r) && !off[r.key]} onChange={() => toggle(r.key)} onClick={e => e.stopPropagation()} aria-label={r.title} /></td>
+                <td>{r.kind === "new" ? "新增" : r.kind === "update" ? "更新" : "無法匯入"}</td>
+                <td>{tDay(v.offset_days)}</td><td>{r.category || "—"}</td>
+                <td>{r.title}
+                  {r.kind === "update" && <small className="block">{Object.keys(r.patch).map(f => FIELD_LABEL[f] + "：" + showValue(f, r.current[f]) + " → " + showValue(f, r.patch[f])).join("；")}</small>}
+                  {r.notes.length > 0 && <small className="red block">{r.notes.join("；")}</small>}</td>
+                <td className="hide-sm">{v.priority || "—"}</td><td className="hide-sm">{v.project_types || "通用"}</td>
+              </tr>);
+          })}</tbody></table></div>}
+      </>}
+      <div className="modal-foot">
+        <button className="btn" onClick={onClose}>取消</button>
+        <button className="btn primary" disabled={busy || !chosen.length || chosen.length > 500} onClick={add}>{busy ? "匯入中…" : "匯入 " + chosen.length + " 項"}</button>
+      </div>
+    </Modal>
   );
 }
 

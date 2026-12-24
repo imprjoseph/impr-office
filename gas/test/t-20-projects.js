@@ -270,6 +270,28 @@ module.exports = (test, { assert }) => {
     assert.ok(!app.repo_('projects').findAll().some(p => p.name === '匯入失敗'));
     assert.throws(() => call('pt1', 'task.importMany', { project_id: project.id, tasks: [{ title: 'A' }] }), e => e.code === 'FORBIDDEN_ERROR');
   });
+  test('[範本] Excel 整批匯入：新增與更新一起寫、同名同類型不重複、有一列不對整批不寫、只有主管以上能匯入', ({ app, call }) => {
+    const base = call('boss', 'template.create', { record: { category: '測試類', title: '既有項目', offset_days: -10, tip: '原本提醒' } });
+    const all = () => app.repo_('task_templates').findAll().filter(t => t.category === '測試類');
+    const go = (rows, who) => call(who || 'boss', 'template.importMany', { rows });
+    const up = (patch, at) => ({ id: base.id, expectedUpdatedAt: at || base.updated_at, patch });
+    const add = r => ({ record: Object.assign({ category: '測試類', title: '新項目', offset_days: -5 }, r) });
+    assert.throws(() => go([]), /沒有可以匯入/);
+    assert.throws(() => go([add(), add({ title: ' ' })]), /第 2 項工作範本缺少工作項目/);
+    assert.throws(() => go([add(), add({ title: 'B', offset_days: null })]), /期限要填/);
+    assert.throws(() => go([add(), add({ title: 'B', project_types: '派對' })]), /活動類型只能是/);
+    assert.throws(() => go([add(), add({ title: 'B', priority: '急' })]), /未知的重要性/);
+    assert.throws(() => go([add(), add({ created_by: 'x' })]), /不接受欄位/);
+    assert.throws(() => go([add(), up({ tip: 'x' }, '2020-01-01T00:00:00.000Z')]), e => e.code === 'CONFLICT_ERROR');
+    assert.throws(() => go([up({ tip: 'x' }), up({ tip: 'y' })]), /重複/);
+    assert.throws(() => go([add()], 'hazel'), e => e.code === 'FORBIDDEN_ERROR');
+    assert.strictEqual(all().length, 1);
+    const r = go([up({ offset_days: -20, project_types: null }), add(), add({ title: '新 項目' }), add({ project_types: '頒獎典禮、論壇' }), add({ title: '既有項目' })]);
+    assert.deepStrictEqual({ ...r }, { inserted: 2, updated: 1, skipped: 2 });
+    const old = all().find(t => t.id === base.id);
+    assert.deepStrictEqual([old.offset_days, old.tip], [-20, '原本提醒']);
+    assert.ok(all().some(t => t.project_types === '典禮、論壇'));
+  });
   test('[專案] 只有一個客戶欄：選客戶自動帶名稱、清掉也清名稱；舊資料只有名稱時自動對上同名客戶', ({ call, app }) => {
     const c = call('hazel', 'client.create', { record: { name: '數位發展部' } });
     const p = call('hazel', 'project.create', { record: { name: '數位論壇', client_id: c.id } }).project;

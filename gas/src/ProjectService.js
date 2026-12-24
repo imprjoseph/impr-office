@@ -327,6 +327,54 @@ const MEETING_TYPES = ['內部會議', '客戶會議', '廠商會議', '進度�
 // 會議頁用到的表：一次讀回；結果暫存依這些表的版本判斷要不要重算
 const MEETING_TABLES_ = ['meetings', 'project_tasks', 'projects', 'settings'];
 
+const TemplateService = {
+  /**
+   * 整批匯入工作範本：每列是 { record } 新增，或 { id, expectedUpdatedAt, patch } 更新。
+   * 先全部檢查過才寫，有一列不對整批不寫；同分類＋項目＋適用類型已經有的不重複新增。
+   */
+  importMany(rows, ctx) {
+    if (!rows.length) throw new AppError(ERROR_CODES.VALIDATION, '沒有可以匯入的工作範本');
+    if (rows.length > 500) throw new AppError(ERROR_CODES.VALIDATION, '一次最多匯入 500 項工作範本');
+    return withScriptLock_(() => {
+      const repo = repo_('task_templates');
+      const keyOf = t => normName_(t.category + '|' + t.title) + '|' + templateTypes_(t).sort().join('、');
+      const byId = {}, have = {};
+      repo.findAll().forEach(t => { byId[t.id] = t; });
+      const inserts = [], patches = {};
+      rows.forEach((r, i) => {
+        const label = '第 ' + (i + 1) + ' 項工作範本';
+        const row = r || {};
+        const data = pickAllowed_((row.id ? row.patch : row.record) || {}, TEMPLATE_FIELDS_, label);
+        if (data.project_types !== undefined) {
+          data.project_types = templateTypes_(data).map(normalizeProjectType_).join('、') || null;
+        }
+        const cur = row.id ? byId[row.id] : null;
+        if (row.id) {
+          if (!cur) throw new AppError(ERROR_CODES.NOT_FOUND, label + '已經被刪除，請重新選檔');
+          if (patches[row.id]) throw new AppError(ERROR_CODES.VALIDATION, '「' + cur.title + '」在這批裡重複了');
+          if (!row.expectedUpdatedAt || cur.updated_at !== row.expectedUpdatedAt) {
+            throw new AppError(ERROR_CODES.CONFLICT, '「' + cur.title + '」剛被其他人修改，請重新選檔再匯入');
+          }
+        }
+        const t = Object.assign({}, cur || {}, data);
+        ['category', 'title'].forEach(f => {
+          if (typeof t[f] !== 'string' || !t[f].trim()) throw new AppError(ERROR_CODES.VALIDATION, label + '缺少' + (f === 'title' ? '工作項目' : '工作分類'));
+        });
+        if (typeof t.offset_days !== 'number' || !Number.isInteger(t.offset_days) || Math.abs(t.offset_days) > 1000) {
+          throw new AppError(ERROR_CODES.VALIDATION, '「' + t.title + '」的期限要填活動日加減的天數，例如 -60');
+        }
+        assertTaskValues_(t);
+        if (cur) patches[cur.id] = data; else inserts.push(data);
+      });
+      Object.keys(byId).forEach(id => { have[keyOf(Object.assign({}, byId[id], patches[id] || {}))] = true; });
+      const fresh = inserts.filter(t => { const k = keyOf(t); if (have[k]) return false; have[k] = true; return true; });
+      if (fresh.length) repo.insertMany(fresh, ctx.account);
+      if (Object.keys(patches).length) repo.updateMany(patches, ctx.account);
+      return { inserted: fresh.length, updated: Object.keys(patches).length, skipped: inserts.length - fresh.length };
+    });
+  },
+};
+
 const MeetingService = {
   /** 會議彙整：每場附上專案名稱與待辦統計（待辦就是帶 meeting_id 的專案工作）。 */
   list() {
@@ -676,6 +724,7 @@ function projectRoutes_() {
     'meeting.addTasks': { roles: INTERNAL_ROLES_, handler: (p, ctx) => MeetingService.addTasks(requireString_(p, 'meeting_id'),
       requireArray_(p, 'tasks').map((t, i) => pickAllowed_(t, TASK_FIELDS_.concat(['project_id']), '第 ' + (i + 1) + ' 筆待辦')), ctx) },
     'project.types': { roles: INTERNAL_ROLES_, handler: () => PROJECT_TYPES },
+    'template.importMany': { roles: [ROLES.ADMIN, ROLES.MANAGER], handler: (p, ctx) => TemplateService.importMany(requireArray_(p, 'rows'), ctx) },
     'template.seedTypes': { roles: [ROLES.ADMIN, ROLES.MANAGER], handler: (p, ctx) =>
       ({ added: withScriptLock_(() => seedTypeTemplates_(ctx.account)) }) },
   }, crudRoutes_('template', 'task_templates', {

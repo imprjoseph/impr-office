@@ -56,6 +56,12 @@ export function findHeader(g: Grid, headers: Record<string, string[]>, ok: (cols
   return best as { at: number; cols: Record<string, number> } | null;
 }
 
+/** 直向合併儲存格：值只在第一列，回傳合併範圍的值。 */
+export function mergedValue(g: Grid, r: number, c: number): string {
+  const m = g.merges.find(x => x.c === c && r > x.r1 && r <= x.r2);
+  return m ? (g.grid[m.r1]?.[m.c] || "").trim() : "";
+}
+
 export interface TaskRow { key: string; record: any; notes: string[] }
 
 export function tasksFromGrid(g: Grid, opts: { people: any[]; options: any; ref: string }): TaskRow[] {
@@ -77,8 +83,7 @@ export function tasksFromGrid(g: Grid, opts: { people: any[]; options: any; ref:
     ["category", "waiting_on", "progress_note", "next_step", "blocker", "note"].forEach(f => { const v = cell(r, f); if (v) record[f] = v; });
     // 分類常是合併儲存格：值只在第一列，合併範圍內的其他列也算同一類
     if (!record.category && "category" in cols) {
-      const m = g.merges.find(x => x.c === cols.category && r > x.r1 && r <= x.r2);
-      const v = m && (g.grid[m.r1]?.[m.c] || "").trim();
+      const v = mergedValue(g, r, cols.category);
       if (v) record.category = v;
     }
     [["owner_account", "負責人"], ["assistant_account", "協辦人"]].forEach(([f, label]) => {

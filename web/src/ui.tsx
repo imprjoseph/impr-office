@@ -562,11 +562,13 @@ export function RecordForm({ fields, initial, seed, onSubmit, onCancel, submitLa
 /**
  * 一般主資料頁：列表、搜尋、新增、編輯、刪除。prefix 對應後端 crudRoutes_ 的路由前綴。
  */
-export function CrudPage({ title, sub, prefix, fields, columns, canWrite, listAction, searchKeys, onChanged, importAction, importHint }: {
+export function CrudPage({ title, sub, prefix, fields, columns, canWrite, listAction, searchKeys, onChanged, importAction, importHint, actions }: {
   title: string; sub?: string; prefix: string; fields: Field[]; columns: Column<any>[]; canWrite: boolean;
   listAction?: string; searchKeys?: string[]; onChanged?: () => void;
   /** 有填就多一顆「從 Excel 匯入」：檔案在瀏覽器裡讀，直接送到後端這個動作。 */
   importAction?: string; importHint?: string;
+  /** 頁首多放的按鈕；拿得到目前的資料和重新載入。 */
+  actions?: (rows: any[] | null, reload: () => void) => ReactNode;
 }) {
   const list = useLoad<any[]>(listAction || prefix + ".list");
   const { data, error, loading, reload } = list;
@@ -596,6 +598,7 @@ export function CrudPage({ title, sub, prefix, fields, columns, canWrite, listAc
   };
   return (
     <Page title={title} sub={sub} actions={<>
+      {actions && actions(data || null, () => { reload(); onChanged && onChanged(); })}
       {importAction && <ImportButton action={importAction} hint={importHint} onDone={() => { reload(); onChanged && onChanged(); }} />}
       {canWrite && <button className="btn primary" onClick={() => setEditing(null)}>＋ 新增</button>}
     </>}>

@@ -3,7 +3,7 @@
  * 用 hash 路由是因為 GitHub Pages 沒有伺服器端改寫，重新整理子頁面才不會 404。
  */
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { BarChart3, Briefcase, Calculator, Building2, CalendarClock, ClipboardList, FileText, Gavel, Home, KeyRound, Landmark, Newspaper, UserRoundSearch, LogOut, Menu, Package,
+import { BarChart3, Briefcase, Calculator, Building2, CalendarClock, ClipboardList, Download, FileText, Gavel, Home, KeyRound, Landmark, Newspaper, UserRoundSearch, LogOut, Menu, Package,
   Receipt, Settings, Sparkles, Truck, Users, UserRoundCog, X, MessagesSquare } from "lucide-react";
 import { call, hasValidToken, LOGIN_EVENT, logout, Me, setLocalAuth } from "./api";
 import { Login, PasswordModal } from "./pages/Login";
@@ -33,6 +33,7 @@ const Timesheet = lazy(() => import("./pages/Timesheet"));
 const Resources = lazy(() => import("./pages/Resources"));
 const Ai = lazy(() => import("./pages/Ai"));
 const Admin = lazy(() => import("./pages/Admin"));
+const Downloads = lazy(() => import("./pages/Downloads"));
 const Reports = lazy(() => import("./pages/Reports"));
 
 interface Boot {
@@ -70,6 +71,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
     { path: "media", label: "媒體", icon: Newspaper, roles: INTERNAL },
     { path: "part-timers", label: "工讀生", icon: UserRoundSearch, roles: INTERNAL },
     { path: "resources", label: "資材與知識", icon: Package, roles: INTERNAL },
+    { path: "downloads", label: "範本下載", icon: Download, roles: INTERNAL },
   ] },
   { group: "管理", items: [{ path: "admin", label: "系統設定", icon: Settings, roles: ["admin"] }] },
 ];
@@ -118,7 +120,8 @@ function Shell() {
       case "clients": return <Clients />;
       case "suppliers": return <Suppliers />;
       case "resources": return <Resources />;
-      case "admin": return <Admin />;
+      case "downloads": return <Downloads />;
+      case "admin": return <Admin start={id} />;
       default: return <p className="error">找不到這個頁面。</p>;
     }
   })();
