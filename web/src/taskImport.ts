@@ -21,7 +21,7 @@ const HEADERS: Record<string, string[]> = {
 };
 export const TASK_SHEET_HEADER = ["工作項目", "工作分類", "負責人", "協辦人", "開始日", "截止日", "重要性", "狀態", "備註"];
 
-const norm = (s: string) => String(s || "").replace(/[（(].*?[）)]/g, "").replace(/[\s*＊:：]/g, "");
+export const norm = (s: string) => String(s || "").replace(/[（(].*?[）)]/g, "").replace(/[\s*＊:：]/g, "");
 const iso = (y: number, m: number, d: number) => {
   const t = new Date(Date.UTC(y, m - 1, d));
   return y >= 1990 && y <= 2100 && t.getUTCMonth() === m - 1 && t.getUTCDate() === d ? t.toISOString().slice(0, 10) : null;
@@ -41,26 +41,27 @@ export function parseDate(v: string, ref: string): string | null {
     .sort((a, b) => Math.abs(Date.parse(a) - Date.parse(ref)) - Math.abs(Date.parse(b) - Date.parse(ref)))[0] || null;
 }
 
-function columns(row: string[]): Record<string, number> | null {
-  const heads = Array.from(row, norm);
-  const out: Record<string, number> = {};
-  Object.keys(HEADERS).forEach(f => {
-    const hit = HEADERS[f].map(h => heads.indexOf(h)).find(i => i >= 0 && !Object.values(out).includes(i));
-    if (hit !== undefined) out[f] = hit;
+/** 找表頭列：前 rows 列裡，符合 ok 且對得上最多欄的那一列（上面常有標題、抬頭、說明）。 */
+export function findHeader(g: Grid, headers: Record<string, string[]>, ok: (cols: Record<string, number>) => boolean, rows = 20) {
+  let best: { at: number; cols: Record<string, number> } | null = null;
+  g.grid.slice(0, rows).forEach((row, at) => {
+    const heads = Array.from(row, norm);
+    const cols: Record<string, number> = {};
+    Object.keys(headers).forEach(f => {
+      const hit = headers[f].map(h => heads.indexOf(h)).find(i => i >= 0 && !Object.values(cols).includes(i));
+      if (hit !== undefined) cols[f] = hit;
+    });
+    if (ok(cols) && (!best || Object.keys(cols).length > Object.keys(best.cols).length)) best = { at, cols };
   });
-  return "title" in out ? out : null;
+  return best as { at: number; cols: Record<string, number> } | null;
 }
 
 export interface TaskRow { key: string; record: any; notes: string[] }
 
 export function tasksFromGrid(g: Grid, opts: { people: any[]; options: any; ref: string }): TaskRow[] {
-  // 表頭在前 20 列裡，取對得上最多欄的那一列（上面常有標題、說明）
-  let at = -1, cols: Record<string, number> = {};
-  g.grid.slice(0, 20).forEach((r, i) => {
-    const c = columns(r);
-    if (c && (at < 0 || Object.keys(c).length > Object.keys(cols).length)) { at = i; cols = c; }
-  });
-  if (at < 0) return [];
+  const h = findHeader(g, HEADERS, c => "title" in c);
+  if (!h) return [];
+  const { at, cols } = h;
   const person = (v: string) => {
     const k = norm(v).toLowerCase();
     const hit = opts.people.filter(p => [p.name, p.account, p.email].some(x => x && norm(x).toLowerCase() === k));
@@ -70,7 +71,7 @@ export function tasksFromGrid(g: Grid, opts: { people: any[]; options: any; ref:
   const out: TaskRow[] = [];
   for (let r = at + 1; r < g.grid.length; r++) {
     const title = cell(r, "title");
-    if (!title) continue;
+    if (!title || title.startsWith("（範例）")) continue;
     const notes: string[] = [];
     const record: any = { title };
     ["category", "waiting_on", "progress_note", "next_step", "blocker", "note"].forEach(f => { const v = cell(r, f); if (v) record[f] = v; });

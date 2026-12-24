@@ -265,6 +265,25 @@ const BudgetService = {
     });
   },
 
+  /** 從 Excel 匯入報價項目（前端讀檔、對好欄位）：先全部檢查過才寫，毛利只重算一次。 */
+  importLines(projectId, lines, ctx) {
+    if (!lines.length) throw new AppError(ERROR_CODES.VALIDATION, '沒有可以匯入的項目');
+    if (lines.length > 300) throw new AppError(ERROR_CODES.VALIDATION, '一次最多匯入 300 項');
+    const rows = lines.map((l, i) => {
+      const r = pickAllowed_(l, BUDGET_LINE_FIELDS_, '第 ' + (i + 1) + ' 項');
+      if (typeof r.item !== 'string' || !r.item.trim()) throw new AppError(ERROR_CODES.VALIDATION, '第 ' + (i + 1) + ' 項缺少項目名稱');
+      if (BUDGET_CATEGORIES.indexOf(r.category) === -1) throw new AppError(ERROR_CODES.VALIDATION, '「' + r.item + '」請選擇科目');
+      return Object.assign({}, normalizeQuoteLine_(r, null), { project_id: projectId, source: 'import' });
+    });
+    return withScriptLock_(() => {
+      assertCanEditBudget_(projectId, ctx);
+      assertQuoteEditable_(projectId, null);
+      const saved = repo_('budget_lines').insertMany(rows, ctx.account);
+      this.recalc(projectId, ctx.account);
+      return saved;
+    });
+  },
+
   updateLine(id, expected, patch, ctx) {
     return withScriptLock_(() => {
       const repo = repo_('budget_lines');
@@ -397,6 +416,8 @@ function budgetRoutes_() {
     } },
     'budget.addFromPrices': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
       BudgetService.addFromPrices(requireString_(p, 'project_id'), requireArray_(p, 'items'), p.category || null, ctx) },
+    'budget.importLines': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
+      BudgetService.importLines(requireString_(p, 'project_id'), requireArray_(p, 'lines'), ctx) },
     'budget.addLine': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
       BudgetService.addLine(requireString_(p, 'project_id'), pickAllowed_(p.record || {}, BUDGET_LINE_FIELDS_, '預算科目'), ctx) },
     'budget.updateLine': { roles: INTERNAL_ROLES_, handler: (p, ctx) => {

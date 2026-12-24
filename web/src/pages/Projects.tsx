@@ -3,7 +3,8 @@ import { SurveyBanner, Surveys } from "./Survey";
 import { call } from "../api";
 import { MeetingList } from "./Meetings";
 import { TASK_SHEET_HEADER, TaskRow, tasksFromGrid } from "../taskImport";
-import { Grid, downloadXlsx, readGrids } from "../xlsx";
+import { QUOTE_SHEET_HEADER, quoteAmount, quoteFromGrid } from "../quoteImport";
+import { Grid, XSheet, downloadXlsx, readGrids } from "../xlsx";
 import { Badge, Field, Loading, Modal, Page, RecordForm, SavingBadge, Table, Tabs, money, pct, shortDate, todayIso, useAction, useListSave, useLoad, preload, useLookups, useSaveQueue } from "../ui";
 
 // 活動類型：和後端 PROJECT_TYPES 一致（「頒獎典禮」已改為「典禮」）
@@ -470,8 +471,39 @@ function TaskCopyPick({ project, from, onBack, onDone }: { project: any; from: a
   );
 }
 
+// 匯入範本：第一張填資料、第二張是說明。欄名在說明裡加「」，匯入時才不會被當成表頭。「（範例）」開頭的列匯入時略過。
+const guide = (rows: [string, string][]): XSheet => ({ name: "填寫說明", header: ["欄位", "怎麼填"], widths: [16, 80], rows });
+const taskTemplate = (): XSheet[] => [
+  { name: "工作", header: TASK_SHEET_HEADER, widths: [32, 14, 12, 12, 14, 14, 10, 12, 36],
+    rows: [["（範例）完成主視覺初稿", "視覺設計", "", "", { date: todayIso() }, { date: todayIso() }, "高", "未開始", "範例列不會匯入，可以留著"]] },
+  guide([
+    ["「工作項目」", "必填，一列一項。專案裡已有同名工作會略過。"],
+    ["「工作分類」", "例如 視覺設計、場地規劃、餐飲伴手禮。"],
+    ["「負責人」", "填系統裡的姓名或帳號；空白或找不到，由專案 PM 負責。"],
+    ["「協辦人」", "填系統裡的姓名或帳號，可空白。"],
+    ["「開始日」「截止日」", "2027/3/1、民國 116/3/1 或 3/1 都可以；只寫月日的取離活動日期最近的那一年。"],
+    ["「重要性」", "關鍵、高、中、低；空白＝中。"],
+    ["「狀態」", "未開始、進行中、待內部確認、待客戶確認、待廠商回覆、卡關、已完成、取消；空白＝未開始。"],
+    ["「備註」", "可空白。"],
+    ["一次最多", "300 項。"],
+  ])];
+const quoteTemplate = (categories: string[]): XSheet[] => [
+  { name: "報價項目", header: QUOTE_SHEET_HEADER, widths: [12, 28, 16, 32, 12, 8, 8, 12, 12, 18, 30],
+    rows: [["場地", "（範例）國際會議廳", "全日", "含舞台、桌椅、場地清潔", 60000, 1, "日", 55000, 40000, "", "範例列不會匯入，可以留著"]] },
+  guide([
+    ["「科目」", categories.join("、") + "。空白或對不上的，匯入畫面可以再選。"],
+    ["「項目」", "必填，一列一項。"],
+    ["「規格」「說明」", "會印在給客戶的報價單上。"],
+    ["「單價」「數量」「單位」", "對客戶的單價；總價由系統用單價 × 數量算，數量空白＝1。"],
+    ["「優惠價」", "這一項優惠後的總金額（不是單價）；空白＝照總價。"],
+    ["「預估成本」", "這一項的總成本，不會印在報價單上；主管核定後就是這一項可請款的金額。"],
+    ["「供應商」", "填系統裡的供應商名稱；找不到會寫進內部備註。"],
+    ["「內部備註」", "不會印在報價單上。"],
+    ["一次最多", "300 項。"],
+  ])];
+
 /** 選 Excel 檔與工作表。檔案在瀏覽器裡讀，不上傳到別的地方。 */
-function TaskFile({ onSheet }: { onSheet: (g: Grid | null) => void }) {
+function SheetFile({ onSheet, accepts, missing, template }: { onSheet: (g: Grid | null) => void; /** 這張工作表讀不讀得出東西 */ accepts: (g: Grid) => boolean; missing: string; template: () => XSheet[] }) {
   const input = useRef<HTMLInputElement>(null);
   const [name, setName] = useState("");
   const [sheets, setSheets] = useState<Grid[]>([]);
@@ -482,13 +514,11 @@ function TaskFile({ onSheet }: { onSheet: (g: Grid | null) => void }) {
     if (!f) return;
     setErr(""); setName(f.name); setSheets([]); onSheet(null);
     try {
-      const all = (await readGrids(f)).filter(g => tasksFromGrid(g, { people: [], options: null, ref: todayIso() }).length);
-      if (!all.length) { setErr("找不到工作項目。表頭要有「工作項目」這一欄，可以先下載範例檔對照。"); return; }
+      const all = (await readGrids(f)).filter(accepts);
+      if (!all.length) { setErr(missing); return; }
       setSheets(all); setAt(0); onSheet(all[0]);
     } catch (e) { setErr((e as Error).message || "讀不到這個檔案，請確認是 .xlsx"); }
   };
-  const sample = () => downloadXlsx("工作匯入範例.xlsx", [{ name: "工作", header: TASK_SHEET_HEADER, widths: [32, 14, 12, 12, 14, 14, 10, 12, 36],
-    rows: [["（範例）完成主視覺初稿", "視覺設計", "", "", { date: todayIso() }, { date: todayIso() }, "高", "未開始", "匯入前請刪掉這一列"]] }]);
   return (
     <>
       <div className="toolbar">
@@ -498,11 +528,17 @@ function TaskFile({ onSheet }: { onSheet: (g: Grid | null) => void }) {
         {sheets.length > 1 && <select className="btn" value={at} onChange={e => { const i = Number(e.target.value); setAt(i); onSheet(sheets[i]); }} aria-label="工作表">
           {sheets.map((g, i) => <option key={i} value={i}>工作表：{g.name}</option>)}</select>}
         <span className="spacer" />
-        <button type="button" className="btn small" onClick={sample}>下載範例檔</button>
+        <button type="button" className="btn" onClick={() => { const x = template(); downloadXlsx(x[0].name + "匯入範本.xlsx", x); }}>下載匯入範本</button>
       </div>
       {err && <p className="error">{err}</p>}
     </>
   );
+}
+
+function TaskFile({ onSheet }: { onSheet: (g: Grid | null) => void }) {
+  return <SheetFile onSheet={onSheet} accepts={g => tasksFromGrid(g, { people: [], options: null, ref: todayIso() }).length > 0}
+    missing="找不到工作項目。表頭要有「工作項目」這一欄，可以下載匯入範本來填（範本裡的範例列不會匯入）。"
+    template={taskTemplate} />;
 }
 
 function ImportSummary({ rows }: { rows: TaskRow[] }) {
@@ -554,6 +590,60 @@ function TaskImport({ project, tasks, options, onClose, onDone }: { project: any
       <div className="modal-foot">
         <button className="btn" onClick={onClose}>取消</button>
         <button className="btn primary" disabled={busy || !chosen.length} onClick={add}>{busy ? "匯入中…" : "匯入 " + chosen.length + " 項工作"}</button>
+      </div>
+    </Modal>
+  );
+}
+
+/** 從 Excel 匯入報價項目：先預覽、選科目、勾選；標題列、合計列、已有的同名項目預設不勾。 */
+function QuoteImport({ project, lines, categories, onClose, onDone }: { project: any; lines: any[]; categories: string[]; onClose: () => void; onDone: () => void }) {
+  const lk = useLookups();
+  const [sheet, setSheet] = useState<Grid | null>(null);
+  const [checked, setChecked] = useState<Record<string, boolean>>({});
+  const [cat, setCat] = useState<Record<string, string>>({});
+  const [fallback, setFallback] = useState("雜支");
+  const { busy, run } = useAction();
+  const key = (l: any) => (l.item + "|" + (l.spec || "")).replace(/\s/g, "").toLowerCase();
+  const have = new Set(lines.map(key));
+  const rows = sheet ? quoteFromGrid(sheet, { categories, suppliers: lk.suppliers }).map(r => ({ ...r, exists: have.has(key(r.record)) })) : [];
+  const on = (r: any) => checked[r.key] ?? !(r.off || r.exists);
+  const catOf = (r: any) => cat[r.key] || r.record.category || fallback;
+  const chosen = rows.filter(on);
+  const quote = chosen.reduce((s, r) => s + quoteAmount(r.record), 0);
+  const cost = chosen.reduce((s, r) => s + (r.record.cost_estimate || 0), 0);
+  const toggle = (r: any) => setChecked(c => ({ ...c, [r.key]: !on(r) }));
+  const add = async () => {
+    const r = await run(() => call<any[]>("budget.importLines", { project_id: project.id, lines: chosen.map(c => ({ ...c.record, category: catOf(c) })) }), "已匯入 " + chosen.length + " 項，毛利已重算");
+    if (r) onDone();
+  };
+  return (
+    <Modal title="從 Excel 匯入報價項目" onClose={onClose} wide="x">
+      <p className="muted small">表頭要有「項目」和金額（單價、總價、優惠價或預估成本）。檔案裡的單價、總價當成對客戶的報價；備註存成內部備註，不印在報價單上。</p>
+      <SheetFile onSheet={g => { setSheet(g); setChecked({}); setCat({}); }} accepts={g => quoteFromGrid(g, { categories: [], suppliers: [] }).length > 0}
+        missing="找不到報價項目。表頭要有「項目」，還要有「單價」或「總價」，可以下載匯入範本來填（範本裡的範例列不會匯入）。"
+        template={() => quoteTemplate(categories)} />
+      {sheet && <>
+        <div className="toolbar"><span className="muted small">對不上科目的歸到</span>
+          <select className="btn" value={fallback} onChange={e => setFallback(e.target.value)} aria-label="對不上科目的歸到">{categories.map(c => <option key={c}>{c}</option>)}</select>
+          <span className="spacer" /><span className="small">已選 {chosen.length} 項・報價 <b>{money(quote)}</b> 元・預估成本 {money(cost)} 元</span></div>
+        <div className="table-wrap"><table><thead><tr><th></th><th>項目</th><th>科目</th><th className="num hide-sm">單價</th><th className="num hide-sm">數量</th><th className="num">報價</th><th className="num hide-sm">預估成本</th></tr></thead>
+          <tbody>{rows.map(r => (
+            <tr key={r.key} className={on(r) ? "clickable" : "clickable muted"} onClick={() => toggle(r)}>
+              <td><input type="checkbox" checked={on(r)} onChange={() => toggle(r)} onClick={e => e.stopPropagation()} aria-label={r.record.item} /></td>
+              <td>{r.record.item}{(r.record.spec || r.record.description) && <small className="muted block">{[r.record.spec, r.record.description].filter(Boolean).join("・")}</small>}
+                {r.exists && <small className="block">報價單已有同名項目，預設不匯入</small>}
+                {r.notes.length > 0 && <small className={r.off ? "block" : "red block"}>{r.notes.join("；")}</small>}</td>
+              <td>{on(r) && <select value={catOf(r)} onClick={e => e.stopPropagation()} onChange={e => setCat(c => ({ ...c, [r.key]: e.target.value }))} aria-label={r.record.item + " 科目"}>{categories.map(c => <option key={c}>{c}</option>)}</select>}</td>
+              <td className="num hide-sm">{r.record.unit_price != null ? money(r.record.unit_price) : "—"}</td>
+              <td className="num hide-sm">{r.record.unit_price != null ? (r.record.quantity ?? 1) + (r.record.unit ? " " + r.record.unit : "") : "—"}</td>
+              <td className="num">{money(quoteAmount(r.record))}{r.record.discount_price != null && <small className="muted block">優惠價</small>}</td>
+              <td className="num hide-sm">{r.record.cost_estimate != null ? money(r.record.cost_estimate) : "—"}</td>
+            </tr>
+          ))}</tbody></table></div>
+      </>}
+      <div className="modal-foot">
+        <button className="btn" onClick={onClose}>取消</button>
+        <button className="btn primary" disabled={busy || !chosen.length} onClick={add}>{busy ? "匯入中…" : "匯入 " + chosen.length + " 項"}</button>
       </div>
     </Modal>
   );
@@ -665,6 +755,7 @@ function Budget({ project, reload }: { project: any; reload: () => void }) {
   const [editing, setEditing] = useState<any | null | undefined>(undefined);
   const [change, setChange] = useState(false);
   const [fromPrices, setFromPrices] = useState(false);
+  const [fromFile, setFromFile] = useState(false);
   const [info, setInfo] = useState(false);
   const { busy, run } = useAction();
   const done = () => { b.reload(); reload(); };
@@ -747,8 +838,9 @@ function Budget({ project, reload }: { project: any; reload: () => void }) {
       <p className="muted small">目前成本：每一項取「預估」與「實際」較大者，再加上沒指定項目的費用、派遣人力（{money(b.data.labor.cost)} 元，{b.data.labor.hours} 小時）與增減項成本。請款可以分次申請，同一項累計超過預估成本（核定金額）會標紅。</p>
       <div className="toolbar"><h3>報價項目</h3><span className="spacer" />
         <button className="btn" onClick={() => setChange(true)}>＋ 增減項</button>
-        {!locked && <><button className="btn" onClick={() => setFromPrices(true)}>從報價參考加入</button><button className="btn primary" onClick={() => setEditing(null)}>＋ 項目</button></>}
+        {!locked && <><button className="btn" onClick={() => setFromFile(true)}>從 Excel 匯入</button><button className="btn" onClick={() => setFromPrices(true)}>從報價參考加入</button><button className="btn primary" onClick={() => setEditing(null)}>＋ 項目</button></>}
       </div>
+      {fromFile && !locked && <QuoteImport project={project} lines={b.data.lines} categories={cats.data || []} onClose={() => setFromFile(false)} onDone={() => { setFromFile(false); done(); }} />}
       {fromPrices && <PricePicker project={project} categories={cats.data || []} onClose={() => setFromPrices(false)} onDone={() => { setFromPrices(false); done(); }} />}
       <Table rows={b.data.lines} onRow={l => setEditing(l)} empty="還沒有報價項目。" columns={[
         { key: "item", label: "項目", render: l => <><b>{l.item}</b><small className="muted block">{[l.category, l.spec, l.description].filter(Boolean).join("・")}{l.supplier_id ? "・" + (lk.suppliers.find(s => s.id === l.supplier_id)?.name || "") : ""}</small></> },

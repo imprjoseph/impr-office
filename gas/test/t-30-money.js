@@ -7,6 +7,24 @@ module.exports = (test, { assert }) => {
     return { project, line };
   }
 
+  test('[報價單] 匯入品項：算出金額並重算毛利；有一列不對整批不寫；只有 PM 與財務能匯入；送審後鎖住', ({ call }) => {
+    const { project } = call('hazel', 'project.create', { record: { name: '匯入報價' } });
+    const go = (lines, who) => call(who || 'hazel', 'budget.importLines', { project_id: project.id, lines });
+    const ok = { category: '場地', item: '會議廳', unit_price: 50000, quantity: 2, unit: '日', cost_estimate: 60000 };
+    assert.throws(() => go([ok, { category: '場地', item: '' }]), /第 2 項缺少/);
+    assert.throws(() => go([ok, { category: '亂填', item: 'x' }]), /請選擇科目/);
+    assert.throws(() => go([ok, { category: '場地', item: 'x', unit_price: -1 }]), /不能小於 0/);
+    assert.throws(() => go([ok, { category: '場地', item: 'x', project_id: 'y' }]), /不接受欄位/);
+    assert.throws(() => go([]), /沒有可以匯入/);
+    assert.throws(() => go([ok], 'amy'), e => e.code === 'FORBIDDEN_ERROR');
+    assert.strictEqual(call('hazel', 'budget.get', { project_id: project.id }).lines.length, 0);
+    const saved = go([ok, { category: '硬體設備', item: '音響', unit_price: 30000, discount_price: 25000, cost_estimate: 15000 }]);
+    assert.deepStrictEqual(saved.map(l => [l.quote_amount, l.quantity]), [[100000, 2], [25000, 1]]);
+    const p = call('hazel', 'project.get', { id: project.id }).project;
+    assert.deepStrictEqual([p.quote_total, p.cost_estimate_total, p.margin_rate], [125000, 75000, 0.4]);
+    call('hazel', 'quote.submit', { project_id: project.id });
+    assert.throws(() => go([ok]), /送審中/);
+  });
   test('[毛利] 純計算：科目取預估與實際較大者；增減項、未掛科目費用、人力都算進去', ({ app }) => {
     const r = app.computeMargin_(
       [{ id: 'a', quote_amount: 100, cost_estimate: 60, cost_actual: 0 }, { id: 'b', quote_amount: 50, cost_estimate: 20, cost_actual: 30 }],
