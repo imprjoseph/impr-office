@@ -1,6 +1,7 @@
 /** 合約要求事項：AI 讀檔、存檔與狀態、跟著活動日期移動、前一週提醒。 */
 module.exports = (test, { assert }) => {
-  const day = n => { const d = new Date(Date.now() + 8 * 3600e3); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  // 模擬環境的日期是 UTC，這裡也用 UTC（不然台灣早上 8 點前會差一天）
+  const day = n => { const d = new Date(); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
   const add = (call, id, items, who) => call(who || 'hazel', 'contract.createMany', { project_id: id, items });
 
   test('[合約] 加入、檢查、完成記人與時間；改專案活動日期，跟著活動日的期限一起移，已完成與手動改過的不動', ({ call }) => {

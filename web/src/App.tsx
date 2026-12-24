@@ -2,39 +2,86 @@
  * 外框：左側選單（依角色顯示）、頁首、hash 路由（#/projects/xxx）。
  * 用 hash 路由是因為 GitHub Pages 沒有伺服器端改寫，重新整理子頁面才不會 404。
  */
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, useTransition } from "react";
 import { BarChart3, Briefcase, Calculator, Building2, CalendarClock, ClipboardList, Download, FileText, Gavel, Home, KeyRound, Landmark, Newspaper, UserRoundSearch, LogOut, Menu, Package,
   Receipt, Settings, Sparkles, Truck, Users, UserRoundCog, X, MessagesSquare } from "lucide-react";
 import { call, hasValidToken, LOGIN_EVENT, logout, Me, setLocalAuth } from "./api";
 import { Login, PasswordModal } from "./pages/Login";
 import { lookupIp, recentIp } from "./ip";
-import { clearLoadMemo, expectBoot, Loading, LookupProvider, preload, primeLoad, restoreSnapshot, waitForBoot, ToastProvider, useLookups } from "./ui";
+import { clearLoadMemo, expectBoot, Loading, LookupProvider, preloadOnce, primeLoad, restoreSnapshot, seedLoad, waitForBoot, ToastProvider, useLookups } from "./ui";
+import { UPDATE_EVENT } from "./update";
 import Dashboard from "./pages/Dashboard";
 
 // 首頁以外的頁面用到才下載：第一次開網站要下載的程式小很多，手機上差最多。
 const projects = () => import("./pages/Projects");
+const partners = () => import("./pages/Partners");
+const dispatch = () => import("./pages/Dispatch");
+const survey = () => import("./pages/SurveyLink");
+// 選單路徑 → 那一頁的程式：滑到選單上就先下載
+const CODE: Record<string, () => Promise<any>> = {
+  projects, dispatch, clients: partners, suppliers: partners, "dispatch-me": dispatch,
+  meetings: () => import("./pages/Meetings"),
+  tenders: () => import("./pages/Tenders"),
+  "public-tenders": () => import("./pages/PublicTenders"),
+  media: () => import("./pages/Media"),
+  "price-refs": () => import("./pages/PriceRefs"),
+  "part-timers": () => import("./pages/PartTimers"),
+  people: () => import("./pages/People"),
+  expenses: () => import("./pages/Expenses"),
+  attendance: () => import("./pages/Attendance"),
+  timesheet: () => import("./pages/Timesheet"),
+  resources: () => import("./pages/Resources"),
+  ai: () => import("./pages/Ai"),
+  admin: () => import("./pages/Admin"),
+  downloads: () => import("./pages/Downloads"),
+  reports: () => import("./pages/Reports"),
+};
 const ProjectList = lazy(() => projects().then(m => ({ default: m.ProjectList })));
 const ProjectDetail = lazy(() => projects().then(m => ({ default: m.ProjectDetail })));
-const SurveyLink = lazy(() => import("./pages/SurveyLink").then(m => ({ default: m.SurveyLink })));
-const MeetingsPage = lazy(() => import("./pages/Meetings"));
-const Tenders = lazy(() => import("./pages/Tenders"));
-const PublicTenders = lazy(() => import("./pages/PublicTenders"));
-const Media = lazy(() => import("./pages/Media"));
-const PriceRefs = lazy(() => import("./pages/PriceRefs"));
-const PartTimers = lazy(() => import("./pages/PartTimers"));
-const Clients = lazy(() => import("./pages/Partners").then(m => ({ default: m.Clients })));
-const Suppliers = lazy(() => import("./pages/Partners").then(m => ({ default: m.Suppliers })));
-const People = lazy(() => import("./pages/People"));
-const Expenses = lazy(() => import("./pages/Expenses"));
-const Attendance = lazy(() => import("./pages/Attendance"));
-const Dispatch = lazy(() => import("./pages/Dispatch").then(m => ({ default: m.Dispatch })));
-const DispatchMe = lazy(() => import("./pages/Dispatch").then(m => ({ default: m.DispatchMe })));
-const Timesheet = lazy(() => import("./pages/Timesheet"));
-const Resources = lazy(() => import("./pages/Resources"));
-const Ai = lazy(() => import("./pages/Ai"));
-const Admin = lazy(() => import("./pages/Admin"));
-const Downloads = lazy(() => import("./pages/Downloads"));
-const Reports = lazy(() => import("./pages/Reports"));
+const SurveyLink = lazy(() => survey().then(m => ({ default: m.SurveyLink })));
+const MeetingsPage = lazy(CODE.meetings);
+const Tenders = lazy(CODE.tenders);
+const PublicTenders = lazy(CODE["public-tenders"]);
+const Media = lazy(CODE.media);
+const PriceRefs = lazy(CODE["price-refs"]);
+const PartTimers = lazy(CODE["part-timers"]);
+const Clients = lazy(() => partners().then(m => ({ default: m.Clients })));
+const Suppliers = lazy(() => partners().then(m => ({ default: m.Suppliers })));
+const People = lazy(CODE.people);
+const Expenses = lazy(CODE.expenses);
+const Attendance = lazy(CODE.attendance);
+const Dispatch = lazy(() => dispatch().then(m => ({ default: m.Dispatch })));
+const DispatchMe = lazy(() => dispatch().then(m => ({ default: m.DispatchMe })));
+const Timesheet = lazy(CODE.timesheet);
+const Resources = lazy(CODE.resources);
+const Ai = lazy(CODE.ai);
+const Admin = lazy(CODE.admin);
+const Downloads = lazy(CODE.downloads);
+const Reports = lazy(CODE.reports);
+
+/** 滑到（或碰到）選單：先下載那一頁的程式；沒有在開站後一起預抓的資料，這時先抓。 */
+function intent(path: string) {
+  CODE[path]?.().catch(() => undefined);
+  if (path === "part-timers") preloadOnce("partTimer.list");
+  if (path === "public-tenders") preloadOnce("publicTender.list", { q: "", includeClosed: false });
+  if (path === "downloads") preloadOnce("template.list");
+}
+
+/** 畫面出來後在背景跑：一個請求把各頁第一眼的資料拿回來（只放記憶體，不存在裝置上）。 */
+async function warmUp() {
+  const attendance = async () => {
+    if (!recentIp()) await lookupIp().catch(() => undefined);
+    (await CODE.attendance()).preloadAttendance();
+  };
+  projects().catch(() => undefined);
+  await Promise.all([
+    call<{ pages: { action: string; payload: Record<string, unknown>; data: unknown }[] }>("session.warm")
+      .then(w => w.pages.forEach(p => seedLoad(p.action, p.payload, p.data))).catch(() => undefined),
+    attendance().catch(() => undefined),
+  ]);
+  // 公開標案讀的是另一份大試算表，最慢；最後才抓，不和其他請求搶
+  preloadOnce("publicTender.list", { q: "", includeClosed: false });
+}
 
 interface Boot {
   me: Me; lookups: Record<string, any[]> | null; dashboard: unknown;
@@ -76,22 +123,33 @@ const NAV: { group: string; items: NavItem[] }[] = [
   { group: "管理", items: [{ path: "admin", label: "系統設定", icon: Settings, roles: ["admin", "manager"] }] },
 ];
 
-function useHash(): string[] {
+/**
+ * 換頁用 transition：那一頁的程式還沒到就先留著原本畫面（變淡），到了直接換。
+ * 不這樣做，React 會先閃「載入中」，而且一閃就固定至少 0.3 秒，即使程式早就下載好了。
+ */
+function useHash(): [string[], boolean] {
   const read = () => location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   const [parts, setParts] = useState(read);
+  const [pending, start] = useTransition();
   useEffect(() => {
-    const on = () => { setParts(read()); window.scrollTo(0, 0); };
+    const on = () => { start(() => setParts(read())); window.scrollTo(0, 0); };
     window.addEventListener("hashchange", on);
     return () => window.removeEventListener("hashchange", on);
   }, []);
-  return parts;
+  return [parts, pending];
 }
 
 function Shell() {
   const { me } = useLookups();
-  const [section, id, sub] = useHash();
+  const [[section, id, sub], pending] = useHash();
   const [open, setOpen] = useState(false);
   const [pwd, setPwd] = useState(false);
+  const [updated, setUpdated] = useState(false);
+  useEffect(() => {
+    const on = () => setUpdated(true);
+    window.addEventListener(UPDATE_EVENT, on);
+    return () => window.removeEventListener(UPDATE_EVENT, on);
+  }, []);
   const allowed = (i: NavItem) => !i.roles || i.roles.includes(me.role);
   const route = section || "";
   const page = (() => {
@@ -142,7 +200,8 @@ function Shell() {
                 {items.map(i => {
                   const Icon = i.icon;
                   return (
-                    <a key={i.path} href={"#/" + i.path} className={route === i.path ? "on" : ""} onClick={() => setOpen(false)}>
+                    <a key={i.path} href={"#/" + i.path} className={route === i.path ? "on" : ""} onClick={() => setOpen(false)}
+                      onPointerEnter={() => intent(i.path)} onPointerDown={() => intent(i.path)} onFocus={() => intent(i.path)}>
                       <Icon size={18} aria-hidden /> {i.label}
                     </a>
                   );
@@ -161,10 +220,11 @@ function Shell() {
         <header className="top">
           <button className="icon-btn only-sm" onClick={() => setOpen(true)} aria-label="開啟選單"><Menu size={22} /></button>
           <span className="spacer" />
+          {updated && <button className="btn small" onClick={() => location.reload()}>系統已更新，按這裡換新版</button>}
           <span className="who">{me.name}<small>{ROLE_LABEL[me.role]}</small></span>
           <button className="icon-btn" onClick={() => setPwd(true)} aria-label="變更密碼" title="變更密碼"><KeyRound size={18} aria-hidden /></button>
         </header>
-        <main><Suspense fallback={<Loading loading />}>{page}</Suspense></main>
+        <main className={pending ? "pending" : ""} aria-busy={pending}><Suspense fallback={<Loading loading />}>{page}</Suspense></main>
       </div>
       {pwd && <PasswordModal onClose={() => setPwd(false)} />}
     </div>
@@ -184,10 +244,12 @@ function bootPage(): { action: string; payload: Record<string, unknown> } | unde
 /** 開站請求的內容。early.js 會先送出一模一樣的請求，這裡改了那裡也要改。 */
 const bootPayload = () => ({ dashboard: !location.hash.replace(/^#\/?/, ""), page: bootPage() });
 
+const LOOKUP_ACTIONS: Record<string, string> = { projects: "project.list", people: "people.list", clients: "client.list", suppliers: "supplier.list" };
+
 /** 開站請求會一起帶回的頁面資料。 */
 const bootKeys = () => {
   const { dashboard, page } = bootPayload();
-  return [dashboard ? "dashboard.me|{}" : "", "project.list|{}", page ? page.action + "|" + JSON.stringify(page.payload) : ""];
+  return [dashboard ? "dashboard.me|{}" : "", ...Object.values(LOOKUP_ACTIONS).map(a => a + "|{}"), page ? page.action + "|" + JSON.stringify(page.payload) : ""];
 };
 /** 上次的畫面；有的話先說好開站請求馬上會送，頁面不要自己再抓。 */
 function lastScreen(): Boot | null {
@@ -228,22 +290,15 @@ export default function App() {
     boot.then(b => {
       setLocalAuth(!!(b as any).accountsLocal);
       if (b.dashboard) primeLoad("dashboard.me", undefined, b.dashboard);
-      if (b.lookups?.projects) primeLoad("project.list", undefined, b.lookups.projects);
+      // 選單資料就是這幾頁的列表：直接給，點進去不必再抓
+      Object.entries(LOOKUP_ACTIONS).forEach(([k, a]) => { if (b.lookups?.[k]) primeLoad(a, undefined, b.lookups[k]); });
       Object.entries(b.options || {}).forEach(([a, d]) => primeLoad(a, undefined, d));
       if (b.page) primeLoad(b.page.action, b.page.payload, b.page.data);
       primeLoad("session.boot", undefined, { me: b.me, lookups: b.lookups, dashboard: null });
       setLookups(b.lookups);
       setMe(b.me);
-      // 畫面出來後，趁空檔先下載最常用的專案頁
-      const idle = (window as any).requestIdleCallback || ((f: () => void) => setTimeout(f, 1500));
-      if (b.me.role !== "dispatch") idle(() => {
-        projects(); import("./pages/Expenses");
-        // 請款清單先抓好（含匯款資料，只放記憶體、不存在裝置上）
-        preload("expense.list", { scope: "mine" });
-        import("./pages/Meetings"); preload("meeting.list");
-      });
-      // 先查好對外 IP（打卡判斷辦公室用），進考勤頁就不必先等它
-      idle(() => { if (!recentIp()) lookupIp().catch(() => undefined); });
+      if (b.me.role !== "dispatch") warmUp();
+      else lookupIp().catch(() => undefined); // 打卡判斷辦公室用，先查好
     }).catch(e => { if (e.code !== "TOKEN") setError(e.message); });
   }, [needLogin]); // eslint-disable-line react-hooks/exhaustive-deps
   if (needLogin) return <Login onDone={loggedIn} bootPayload={bootPayload} />;

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 
@@ -22,6 +23,25 @@ export default defineConfig(({ command, mode }) => {
       transformIndexHtml: () => !api ? [] : [command === "serve"
         ? { tag: "script", children: early, injectTo: "head" as const }
         : { tag: "script", attrs: { src: "./" + earlyFile }, injectTo: "head" as const }],
+    }, {
+      // 離線快取（sw.js）：建置完把這一版的檔案清單填進去；任何檔案內容變了，版本就跟著變
+      name: "offline-cache",
+      apply: "build" as const,
+      writeBundle(opts: { dir?: string }) {
+        const dir = opts.dir!;
+        const files = (readdirSync(dir, { recursive: true, withFileTypes: true }) as any[])
+          .filter(f => f.isFile() && f.name !== "sw.js" && f.name !== ".DS_Store")
+          .map(f => join(f.parentPath, f.name).slice(dir.length + 1).split("\\").join("/")).sort();
+        const entry = readFileSync(join(dir, "index.html"), "utf8").match(/assets\/index-[^"]+\.js/)![0];
+        const hash = createHash("sha256");
+        const code = readFileSync(new URL("./sw.js", import.meta.url), "utf8");
+        hash.update(code);
+        files.forEach(f => hash.update(f).update(readFileSync(join(dir, f))));
+        writeFileSync(join(dir, "sw.js"), code
+          .replace('"__VERSION__"', JSON.stringify(hash.digest("hex").slice(0, 12)))
+          .replace("__FILES__", JSON.stringify(files.filter(f => f !== "index.html")))
+          .replace('"__ENTRY__"', JSON.stringify(entry)));
+      },
     }],
     base: "./",
   };

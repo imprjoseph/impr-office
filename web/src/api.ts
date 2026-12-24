@@ -41,7 +41,7 @@ const LOCAL_AUTH_KEY = "impr_office_auth_local";
 export function setLocalAuth(on: boolean) {
   try { if (on) localStorage.setItem(LOCAL_AUTH_KEY, "1"); else localStorage.removeItem(LOCAL_AUTH_KEY); } catch { /* 無痕模式 */ }
 }
-function localAuth(): boolean {
+export function localAuth(): boolean {
   try { return !!API_URL && localStorage.getItem(LOCAL_AUTH_KEY) === "1"; } catch { return false; }
 }
 

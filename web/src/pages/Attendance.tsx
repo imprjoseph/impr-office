@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, call } from "../api";
 import { locate, locateSoon } from "../geo";
 import { lookupIp, recentIp } from "../ip";
-import { Badge, Loading, Modal, Page, RecordForm, Table, Tabs, useAction, useLoad, useLookups, useToast } from "../ui";
+import { Badge, Loading, Modal, Page, RecordForm, Table, Tabs, preload, useAction, useLoad, useLookups, useToast } from "../ui";
 
 const FLAG: Record<string, string> = { LATE: "遲到", EARLY: "早退", UNAPPROVED_OT: "未申請延時" };
 const MODE: Record<string, string> = { OFFICE: "辦公室", TRIP: "出差", FIX: "補卡", SITE: "派遣現場" };
@@ -27,6 +27,10 @@ const taipei = (ms: number) => {
   const d = new Date(ms + 8 * 3600e3).toISOString();
   return { date: d.slice(0, 10), time: d.slice(11, 19) };
 };
+
+const pagePayload = (ip: string) => ({ month: thisMonth(), ip: ip || null, device_key: deviceKey() });
+/** 開站後先抓好本月考勤，點進來就能打卡。要先查好 IP，內容才會和頁面要的一樣。 */
+export const preloadAttendance = () => preload("attendance.page", pagePayload(recentIp()));
 
 export default function Attendance() {
   const lk = useLookups();

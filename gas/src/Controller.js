@@ -112,6 +112,8 @@ function sessionRoutes_() {
     // 開網站時一次拿齊：登入者、選單用的人員／專案／客戶／供應商，在首頁時連工作台一起。
     // 以前是 6 個請求（每個都要驗證、開試算表），現在 1 個；每一塊仍照各自路由的權限。
     'session.boot': { roles: ALL_ROLES_, handler: (p, ctx) => bootFor_(ctx, !!p.dashboard, p.page) },
+    // 畫面出來後在背景呼叫一次，把其他各頁第一眼要的資料一起帶回（見 warmFor_）
+    'session.warm': { roles: INTERNAL_ROLES_, handler: (p, ctx) => warmFor_(ctx) },
   };
 }
 
@@ -140,7 +142,21 @@ function bootFor_(ctx, withDashboard, page) {
   if (withDashboard && allowed('dashboard.me')) jobs.push({ action: 'dashboard.me', payload: {}, set: v => { out.dashboard = v; } });
   if (want) jobs.push({ action: want, payload: pagePayload, page: true, set: v => { out.page = { action: want, payload: pagePayload, data: v }; } });
 
-  const tablesOf = r => (r.prefetch ? (typeof r.prefetch === 'function' ? r.prefetch(ctx) : r.prefetch) : []);
+  const lookupTables = ['people', 'projects', 'project_tasks', 'clients', 'suppliers'];
+  // 直接開的那一頁找不到、沒權限等錯誤不擋開站：前端拿不到就照常自己載入，錯誤由那一頁顯示
+  runJobs_(jobs, ctx, lookupTables, (j, e) => { if (!j.page) throw e; out.page = null; });
+
+  out.options = {};
+  BOOT_OPTIONS_.forEach(a => { if (allowed(a)) out.options[a] = routes[a].handler({}, ctx); });
+  return out;
+}
+
+/**
+ * 一次算好幾個路由的結果：有結果暫存的先查，沒中的把要用的表合起來一次讀完再各自計算。
+ * 呼叫的人要先確認 ctx 有這些路由的權限（見 bootFor_、warmFor_）。
+ */
+function runJobs_(jobs, ctx, extraTables, onError) {
+  const routes = allRoutes_();
   const misses = [];
   jobs.forEach(j => {
     const r = routes[j.action];
@@ -152,25 +168,43 @@ function bootFor_(ctx, withDashboard, page) {
     misses.push(j);
   });
   let need = [];
-  misses.forEach(j => { need = need.concat(tablesOf(routes[j.action]), j.tables || []); });
-  if (misses.some(j => /\.list$/.test(j.action))) need = need.concat(['people', 'projects', 'project_tasks', 'clients', 'suppliers']);
-  if (need.length) prefetch_(need.filter((t, i) => need.indexOf(t) === i));
-
   misses.forEach(j => {
-    const r = routes[j.action];
-    const run = () => r.handler(j.payload, ctx);
+    const p = routes[j.action].prefetch;
+    need = need.concat(p ? (typeof p === 'function' ? p(ctx) : p) : [], j.tables || []);
+  });
+  if (misses.some(j => !j.look)) need = need.concat(extraTables || []);
+  if (need.length) prefetch_(need.filter((t, i) => need.indexOf(t) === i));
+  misses.forEach(j => {
+    const run = () => routes[j.action].handler(j.payload, ctx);
     try {
       j.set(j.look ? resultCacheCompute_(j.look, j.tables, run, j.action) : run());
     } catch (e) {
-      // 直接開的那一頁找不到、沒權限等錯誤不擋開站：前端拿不到就照常自己載入，錯誤由那一頁顯示
-      if (!j.page) throw e;
-      out.page = null;
+      onError(j, e);
     }
   });
+}
 
-  out.options = {};
-  BOOT_OPTIONS_.forEach(a => { if (allowed(a)) out.options[a] = routes[a].handler({}, ctx); });
-  return out;
+/**
+ * 各頁第一眼要的資料。每打一次 API，Google 固定要多花一秒多，所以合成一個請求在背景先拿好，點進去就有。
+ * 每一項仍照自己路由的角色檢查。含個人聯絡資料的工讀生名單、帳密、稽核紀錄不預先抓：真的打開那一頁才讀。
+ */
+const WARM_PAGES_ = [
+  ['expense.list', { scope: 'mine' }], ['meeting.list', {}], ['meeting.actionItems', { includeDone: false }],
+  ['tender.list', {}], ['inventory.withStock', {}], ['loan.list', {}], ['inventory.options', {}], ['sop.list', {}], ['case.list', {}],
+  ['timesheet.mine', {}], ['dispatch.list', {}], ['supplier.categories', {}], ['contact.list', {}], ['clientActivity.list', {}],
+  ['media.list', {}], ['priceRef.compare', {}], ['priceRef.list', {}], ['ai.forms', {}], ['contract.options', {}],
+  ['budget.report', {}], ['attendance.pending', {}],
+];
+const WARM_TABLES_ = ['people', 'projects', 'tenders', 'sops', 'cases', 'timesheets', 'dispatch_assignments', 'contacts', 'client_activities', 'media', 'price_refs', 'suppliers'];
+
+function warmFor_(ctx) {
+  const routes = allRoutes_();
+  const pages = [];
+  const jobs = WARM_PAGES_.filter(w => routes[w[0]] && hasRole_(ctx, routes[w[0]].roles))
+    .map(w => ({ action: w[0], payload: w[1], set: v => { pages.push({ action: w[0], payload: w[1], data: v }); } }));
+  // 某一頁算不出來就略過：打開那一頁時會照常自己載入，錯誤在那裡顯示
+  runJobs_(jobs, ctx, WARM_TABLES_.filter(t => TABLES[t]), (j, e) => { console.warn('預先載入略過 ' + j.action + '：' + e.message); });
+  return { pages };
 }
 
 function errorBody_(e) {

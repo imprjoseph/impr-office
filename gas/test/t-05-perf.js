@@ -136,4 +136,25 @@ module.exports = (test, { assert }) => {
     assert.strictEqual(d.page, null);
     assert.strictEqual(d.options, null);
   });
+
+  test('[效能] session.warm 一次帶回各頁資料；內容和分開呼叫一樣；沒權限的、帳密、工讀生不帶；某一頁出錯不影響其他頁', env => {
+    const { call, app } = env;
+    seed(call);
+    call('boss', 'tender.create', { record: { title: '標案甲', agency: '機關甲' } });
+    reset(env);
+    const w = call('boss', 'session.warm', {});
+    assert.ok(env.sheetsApiCalls <= 1, '所有頁面合起來一次 batchGet');
+    const names = w.pages.map(p => p.action);
+    ['tender.list', 'expense.list', 'meeting.list', 'inventory.withStock', 'timesheet.mine', 'dispatch.list', 'budget.report', 'attendance.pending'].forEach(a => assert.ok(names.includes(a), a));
+    assert.ok(!names.some(a => /^(credential|partTimer|audit|settings|account)\./.test(a)));
+    w.pages.forEach(p => assert.strictEqual(JSON.stringify(p.data), JSON.stringify(call('boss', p.action, p.payload)), p.action));
+    const staff = call('hazel', 'session.warm', {}).pages.map(p => p.action);
+    assert.ok(!staff.includes('budget.report') && !staff.includes('attendance.pending') && staff.includes('tender.list'));
+    assert.throws(() => call('pt1', 'session.warm', {}), /權限/);
+    const list = app.TenderService.list;
+    app.TenderService.list = () => { throw new Error('壞掉'); };
+    const part = call('hazel', 'session.warm', {}).pages.map(p => p.action);
+    app.TenderService.list = list;
+    assert.ok(!part.includes('tender.list') && part.includes('sop.list'));
+  });
 };

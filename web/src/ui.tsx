@@ -3,7 +3,7 @@
  * 各頁只描述欄位，增刪改查的畫面行為都在這裡，整個系統的操作方式才會一致。
  */
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { call, ApiError, tokenAccount, Me } from "./api";
+import { call, ApiError, localAuth, tokenAccount, Me } from "./api";
 import { readXlsx, SheetRows } from "./xlsx";
 
 // ---------- 格式 ----------
@@ -116,6 +116,18 @@ export function waitForBoot(promise: Promise<unknown>, keys: string[]) {
   const mine = { promise: promise.catch(() => undefined), keys: new Set(keys.filter(Boolean)) };
   bootWait = mine;
   mine.promise.then(() => { if (soon) soon(); if (bootWait === mine) bootWait = null; });
+}
+
+/** 背景預抓回來的資料：這段時間內使用者已經打開過（或正在載入）的頁面不覆蓋，免得蓋掉剛存的內容。 */
+export function seedLoad(action: string, payload: Record<string, unknown>, data: unknown) {
+  const memoKey = action + "|" + JSON.stringify(payload);
+  if (loadMemo.has(memoKey) || inflight.has(memoKey)) return;
+  loadMemo.set(memoKey, data);
+  freshUntil.set(memoKey, Date.now() + 10000);
+}
+/** 滑到選單上就先抓；已經有上次結果的不抓（點進去會先顯示、再更新）。 */
+export function preloadOnce(action: string, payload?: Record<string, unknown>) {
+  if (!loadMemo.has(action + "|" + JSON.stringify(payload || {}))) preload(action, payload);
 }
 
 /** 預先載入（例如滑鼠移到專案上）：點進去時直接用這個請求的結果。 */
@@ -313,8 +325,9 @@ export function LookupProvider({ me, initial, children }: { me: Me; initial?: Re
   const internal = me.role !== "dispatch";
   const [state, setState] = useState(() => ({ people: [] as any[], projects: [] as any[], clients: [] as any[], suppliers: [] as any[], ...(initial || {}) }));
   // 主管與管理者每次開啟系統，在背景從帳號中心同步一次人員（不擋畫面）；同步完再更新人員名單。
+  // 帳號已經併進公司資料庫時不用：帳號一有增修，後端當下就更新人員。
   useEffect(() => {
-    if (!internal || !["admin", "manager"].includes(me.role) || sessionStorage.getItem("impr_people_synced")) return;
+    if (!internal || localAuth() || !["admin", "manager"].includes(me.role) || sessionStorage.getItem("impr_people_synced")) return;
     sessionStorage.setItem("impr_people_synced", "1");
     call("people.sync").then(() => call<any[]>("people.list")).then(people => setState(st => ({ ...st, people })))
       .catch(() => sessionStorage.removeItem("impr_people_synced"));

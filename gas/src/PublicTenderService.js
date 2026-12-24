@@ -29,10 +29,10 @@ function govTenderUrl_(formula, rich) {
 }
 
 /**
- * 讀政府標案資料庫並暫存 10 分鐘（資料庫一天才更新一次）：整張 2,500 多列每次重讀要好幾秒。
+ * 讀政府標案資料庫並暫存 1 小時（資料庫一天才更新一次）：整張 2,500 多列每次重讀要九秒多。
  * 暫存用 gzip 壓縮後切成 90KB 一塊存在 CacheService（單值上限 100KB）；追蹤標案回寫原表時清掉。
  */
-const GOV_TENDER_CACHE_SECONDS_ = 600;
+const GOV_TENDER_CACHE_SECONDS_ = 3600;
 
 function readGovTenders_() {
   const cache = CacheService.getScriptCache();
