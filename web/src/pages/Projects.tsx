@@ -105,7 +105,11 @@ export function ProjectList() {
   const byCode = (a: any, b: any) => String(a.code || "").localeCompare(String(b.code || ""), "en", { numeric: true });
   const sorted = [...rows].sort((a, b) => {
     const dir = sort.endsWith("asc") ? 1 : -1;
-    if (sort.startsWith("code")) return dir * byCode(a, b);
+    if (sort.startsWith("code")) {
+      // 數字案號在前，EVT 這類舊編號一律排後面
+      const m = /^\d/.test(a.code || ""), n = /^\d/.test(b.code || "");
+      return m !== n ? (m ? -1 : 1) : dir * byCode(a, b);
+    }
     const x = a.start_date || "", y = b.start_date || "";
     if (!x !== !y) return x ? -1 : 1;
     return dir * (x.localeCompare(y) || byCode(a, b));
