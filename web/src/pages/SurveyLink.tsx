@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { call } from "../api";
 import { useLookups } from "../ui";
 import { SURVEY_EXTRAS, SURVEY_MEASURES, SURVEY_PHOTOS, SURVEY_SECTIONS, SurveyCheck, SurveyItem, SurveyRequirement, forSetting, parseJson, surveyProgress } from "../survey";
+import { cautionGroups } from "../surveyCautions";
 import { useSurveyChecks } from "./Survey";
 
 export function SurveyLink({ id }: { id: string }) {
@@ -71,6 +72,7 @@ function Checklist({ survey, project }: { survey: any; project: any }) {
         <p><a href={"#/projects/" + survey.project_id}>回到專案</a></p>
       </section>
       {block("需求書特別需求", reqItems)}
+      {cautionGroups(survey, project).map(g => <div key={g.title}>{block("注意事項：" + g.title, g.items)}</div>)}
       {block("必拍照片", forSetting(SURVEY_PHOTOS, setting))}
       {block("必量尺寸（cm）", forSetting(SURVEY_MEASURES, setting))}
       {block("依活動類型加拍／加量（有才勾）", SURVEY_EXTRAS, i => (i as any).when)}

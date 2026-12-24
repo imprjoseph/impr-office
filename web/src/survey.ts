@@ -1,4 +1,6 @@
 import qrcode from "qrcode-generator";
+import { PROJECT_TYPES } from "./constants";
+import { cautionGroups } from "./surveyCautions";
 /**
  * 場勘檢核表：必查 31 項（8 大類）＋選填 17 項、必拍 10 張、必量 10 項、依活動類型加拍加量。
  * 項目 id 固定不改（勾選結果用 id 存）；要調整文字可以，要刪項目請改成新 id。
@@ -9,7 +11,7 @@ export interface SurveySection { id: string; title: string; items: SurveyItem[] 
 export interface SurveyRequirement { section: string; item: string; detail?: string; source?: string }
 export interface SurveyCheck { state?: "" | "ok" | "pending" | "na"; note?: string; by?: string; at?: string }
 
-export const SURVEY_EVENT_TYPES = ["會議", "典禮", "展覽", "園遊會", "戶外活動", "其他"];
+export const SURVEY_EVENT_TYPES = [...PROJECT_TYPES.filter(t => t !== "其他"), "會議", "戶外活動", "其他"];
 export const SURVEY_SETTINGS = ["室內", "室外", "室內＋室外"];
 
 const it = (id: string, title: string, hint: string, optional?: boolean): SurveyItem => ({ id, title, hint, optional });
@@ -183,6 +185,7 @@ export function printSurvey(project: any, survey: any, nameOf: (a?: string) => s
   const reqs = parseJson<SurveyRequirement[]>(survey.requirements, []);
   const set = survey.venue_setting || null;
   const photos = forSetting(SURVEY_PHOTOS, set), measures = forSetting(SURVEY_MEASURES, set);
+  const cautions = cautionGroups(survey, project);
   const box = (id: string) => MARK[checks[id]?.state || ""] || "☐";
   const note = (id: string) => checks[id]?.note ? `<span class="v">${esc(checks[id]?.note)}</span>` : "";
   const row = (i: SurveyItem) => `<tr><td class="c">${box(i.id)}</td><td><b>${esc(i.title)}</b>${i.optional ? '<span class="opt">選填</span>' : ""}${i.hint ? `<div class="h">${esc(i.hint)}</div>` : ""}</td><td class="nt">${note(i.id)}</td></tr>`;
@@ -215,6 +218,8 @@ export function printSurvey(project: any, survey: any, nameOf: (a?: string) => s
   <p class="tip">☑ 已確認　⚑ 待確認　— 不適用。必查 ${requiredCount(set)} 項；必拍、必量另外逐項勾。離場前請再看一次待確認項目。</p>
   ${reqs.length ? `<div class="req"><h2>需求書特別需求（${reqs.length} 項，優先確認）${survey.requirement_file ? "・" + esc(survey.requirement_file) : ""}</h2>
   <table><thead><tr><th></th><th>要確認的事／需求書要求</th><th>分類</th><th>現場確認結果</th></tr></thead><tbody>${reqByRows}</tbody></table></div>` : ""}
+  ${cautions.length ? `<h2>場勘注意事項（${cautions.map(g => esc(g.title)).join("・")}）</h2>
+  <table><tbody>${cautions.map(g => `<tr><th colspan="3">${esc(g.title)}</th></tr>` + g.items.map(row).join("")).join("")}</tbody></table>` : ""}
   <div class="grid">
     <div><h2>必拍照片（${photos.length} 張）</h2><table><tbody>${photos.map(row).join("")}</tbody></table></div>
     <div><h2>必量尺寸（${measures.length} 項・cm）</h2><table><tbody>${measures.map(row).join("")}</tbody></table></div>

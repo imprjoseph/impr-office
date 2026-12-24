@@ -6,6 +6,7 @@ import {
   SURVEY_EVENT_TYPES, SURVEY_EXTRAS, SURVEY_SETTINGS, forSetting, SURVEY_MEASURES, SURVEY_PHOTOS, SURVEY_SECTIONS, SurveyCheck, SurveyItem, SurveyRequirement,
   parseJson, printSurvey, readRequirementFile, surveyLink, surveyProgress,
 } from "../survey";
+import { cautionGroups } from "../surveyCautions";
 
 const SECTION_NAMES = SURVEY_SECTIONS.map(s => s.title);
 
@@ -48,11 +49,11 @@ export function useSurveyChecks(surveyId: string, initial: string | null | undef
 export const SURVEY_FIELDS: Field[] = [
   { name: "survey_date", label: "場勘日期", type: "date", required: true },
   { name: "location", label: "場勘地點（場地／廳名）", required: true },
-  { name: "venue_setting", label: "室內還是室外？（會依此調整檢核項目）", type: "select", options: SURVEY_SETTINGS, required: true },
+  { name: "venue_setting", label: "室內還是室外？（會依此調整檢核項目與注意事項）", type: "select", options: SURVEY_SETTINGS, required: true },
   { name: "venue_address", label: "場地地址", full: true },
   { name: "venue_contact", label: "場地窗口／電話" },
   { name: "surveyor_accounts", label: "場勘人員（可多位，用、分開）" },
-  { name: "event_type", label: "活動類型", type: "select", options: SURVEY_EVENT_TYPES },
+  { name: "event_type", label: "活動類型（會列出該類型的注意事項）", type: "select", options: SURVEY_EVENT_TYPES },
   { name: "est_attendance", label: "預估人數", type: "number" },
 ];
 
@@ -231,6 +232,14 @@ function SurveyCard({ project, survey, open, onToggle, reload, nameOf }: { proje
             ))}</tbody></table>
           ) : <p className="muted">還沒有特別需求。上傳需求書（PDF、Word），AI 會列出場勘要特別確認的事，你勾選後加入；印場勘表時放在最前面。</p>}
 
+          <h3>場勘注意事項</h3>
+          {!(survey.event_type || project.project_type) && <p className="muted small">還沒選活動類型，先列場地的注意事項。按「修改日期地點」選類型，會再加上該類型的。</p>}
+          {cautionGroups(survey, project).map(g => (
+            <div key={g.title}>
+              <p className="muted small"><b>{g.title}</b>（{g.items.length} 項）</p>
+              <table className="svy-table"><tbody>{g.items.map(i => rowFor(i))}</tbody></table>
+            </div>
+          ))}
           <h3>必拍照片（{forSetting(SURVEY_PHOTOS, setting).length} 張）</h3>
           <table className="svy-table"><tbody>{forSetting(SURVEY_PHOTOS, setting).map(i => rowFor(i))}</tbody></table>
           <h3>必量尺寸（{forSetting(SURVEY_MEASURES, setting).length} 項・cm）</h3>
