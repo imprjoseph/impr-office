@@ -114,6 +114,7 @@ function createGasGlobals() {
     fetchCalls,
     urlFetchHandler: null,
     mails: [],
+    triggers: [],
     docs: [],
     cacheStore,
     cacheCalls,
@@ -198,6 +199,12 @@ function createGasGlobals() {
         },
       },
       // 寄信與建立文件只記錄下來，讓測試檢查寄給誰、寫了什麼。
+      ScriptApp: {
+        WeekDay: { FRIDAY: 'FRIDAY' },
+        getProjectTriggers: () => env.triggers.slice(),
+        deleteTrigger: t => { env.triggers.splice(env.triggers.indexOf(t), 1); },
+        newTrigger: fn => { const b = { timeBased: () => b, everyDays: () => b, atHour: () => b, nearMinute: () => b, onWeekDay: () => b, create: () => { const t = { getHandlerFunction: () => fn }; env.triggers.push(t); return t; } }; return b; },
+      },
       MailApp: { sendEmail: msg => { env.mails.push(msg); } },
       DocumentApp: {
         ParagraphHeading: { HEADING1: 'H1', HEADING2: 'H2', HEADING3: 'H3' },

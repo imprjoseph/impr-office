@@ -140,7 +140,7 @@ const AiService = {
     // 文字類 AI 可在系統設定 ai_text_provider 切換 DeepSeek 或 Claude（生圖固定用 GPT）
     const o0 = opts || {};
     // 附 PDF（例如需求書）只有 Claude 讀得懂；設成 DeepSeek 時仍用 Claude 讀檔
-    if (aiTextProvider_() === 'deepseek' && !o0.document) return callDeepSeek_(model === CLAUDE_SUMMARY_MODEL_, system, prompt, maxTokens, kind, projectId, ctx, opts);
+    if (aiTextProvider_() === 'deepseek' && !o0.document && !o0.claudeOnly) return callDeepSeek_(model === CLAUDE_SUMMARY_MODEL_, system, prompt, maxTokens, kind, projectId, ctx, opts);
     const o = opts || {};
     const key = prop_('ANTHROPIC_API_KEY');
     if (!key) throw new AppError(ERROR_CODES.VALIDATION, '尚未設定 Claude API 金鑰，請管理者在 Apps Script 的指令碼屬性加上 ANTHROPIC_API_KEY');
@@ -399,6 +399,7 @@ function webSources_(content) {
 
 /**
  * 平日早上寄送：每人一封待辦摘要（逾期、卡關、即將到期、久未更新），
+ * 自己負責的合約要求事項（期限前 contract_remind_days 天起、逾期），
  * 加上自己保管、該保養的資材（逾期、7 天內到期、從沒保養過）。
  * 同一件工作提醒後隔 remind_cooldown_days 天才再提醒；逾期超過 escalate_overdue_days 天副本給主管。
  */
@@ -406,7 +407,7 @@ function runDailyReminders() {
   const today = todayIso_();
   // todayIso_ derives the calendar date in the Apps Script project timezone.
   const weekday = new Date(today + 'T00:00:00Z').getUTCDay();
-  if (weekday === 0 || weekday === 6) return { sent: 0, tasks: 0, maintenance: 0 };
+  if (weekday === 0 || weekday === 6) return { sent: 0, tasks: 0, contracts: 0, maintenance: 0 };
   const ctx = { account: 'system', role: ROLES.ADMIN };
   const people = indexBy_(repo_('people').findAll(), 'account');
   const open = indexBy_(repo_('projects').findWhere(p => PROJECT_CLOSED_STAGES_.indexOf(p.stage) === -1), 'id');
@@ -420,6 +421,12 @@ function runDailyReminders() {
     if (light === '正常' || recent[t.owner_account + '|' + t.id]) return;
     (byOwner[t.owner_account] = byOwner[t.owner_account] || []).push(Object.assign({}, t, { light, project_name: open[t.project_id].name }));
   });
+  // 合約要求事項：週五先把週末才進入提醒期間的也帶上，不會等到下週一才少了兩天
+  const contractByOwner = {};
+  ContractService.due(today, weekday === 5 ? 2 : 0).forEach(c => {
+    if (!c.owner || recent[c.owner + '|' + c.id]) return;
+    (contractByOwner[c.owner] = contractByOwner[c.owner] || []).push(c);
+  });
   // 待保養資材寄給保管人（沒指定保管人的在系統的「保養檔」看得到，不寄）
   const maintByOwner = {};
   InventoryService.list().forEach(i => {
@@ -428,16 +435,19 @@ function runDailyReminders() {
   });
   const logs = [];
   let sent = 0;
-  Object.keys(Object.assign({}, byOwner, maintByOwner)).forEach(account => {
+  Object.keys(Object.assign({}, byOwner, contractByOwner, maintByOwner)).forEach(account => {
     const person = people[account];
     if (!person || !person.email) return;
     const tasks = byOwner[account] || [];
+    const contracts = contractByOwner[account] || [];
     const maint = maintByOwner[account] || [];
     const taskText = tasks.map(t => '・[' + t.light + '] ' + t.project_name + '／' + t.title + (t.due_date ? '（截止 ' + t.due_date + '）' : '') + (t.next_step ? '　下一步：' + t.next_step : '')).join('\n');
     const maintText = maint.map(i => '・[' + (i.maint_status === '逾期' ? '保養逾期' : i.maint_status === '即將到期' ? '即將保養' : '未保養過') + '] ' +
       i.name + (i.code ? '（' + i.code + '）' : '') + (i.next_maint_date ? '　下次保養 ' + i.next_maint_date : '') +
       (i.maintenance_note ? '　項目：' + i.maintenance_note : '') + (i.location ? '　地點：' + i.location : '')).join('\n');
-    const plain = [taskText, maintText ? '你保管的資材需要保養：\n' + maintText : ''].filter(Boolean).join('\n\n');
+    const contractText = contracts.map(c => '・[' + (c.days_left < 0 ? '逾期 ' + -c.days_left + ' 天' : c.days_left === 0 ? '今天到期' : '剩 ' + c.days_left + ' 天') + '] ' +
+      c.project_name + '／' + c.category + '：' + c.title + '（期限 ' + c.due_date + '）' + (c.penalty ? '　沒做到：' + c.penalty : '')).join('\n');
+    const plain = [contractText ? '合約要求事項：\n' + contractText : '', taskText && contractText ? '專案工作：\n' + taskText : taskText, maintText ? '你保管的資材需要保養：\n' + maintText : ''].filter(Boolean).join('\n\n');
     let summary = '';
     try {
       summary = AiService.callClaude_(CLAUDE_SUMMARY_MODEL_, '你是專案助理。用繁體中文寫 3 句以內的今日重點提醒：先講最急的，語氣友善具體，不要條列、不要客套。',
@@ -445,23 +455,25 @@ function runDailyReminders() {
     } catch (e) {
       summary = ''; // 沒設金鑰或 AI 暫時失敗時，照樣寄出清單。
     }
-    const worst = tasks.filter(t => t.light === '已逾期' && t.due_date && daysBetween_(t.due_date, today) >= escalate);
+    const worst = tasks.filter(t => t.light === '已逾期' && t.due_date && daysBetween_(t.due_date, today) >= escalate).concat(contracts.filter(c => -c.days_left >= escalate));
     const manager = person.manager_account && people[person.manager_account];
     MailApp.sendEmail({
       name: 'IMPR 進度追蹤系統',
       to: person.email,
       cc: worst.length && manager && manager.email ? manager.email : undefined,
-      subject: '【imPR】今日待辦提醒：' + [tasks.length ? tasks.length + ' 件工作' : '', maint.length ? maint.length + ' 項資材要保養' : ''].filter(Boolean).join('、') + '需要注意',
+      subject: '【imPR】今日待辦提醒：' + [contracts.length ? contracts.length + ' 項合約要求' : '', tasks.length ? tasks.length + ' 件工作' : '', maint.length ? maint.length + ' 項資材要保養' : ''].filter(Boolean).join('、') + '需要注意',
       body: (summary ? summary + '\n\n' : '') + plain + '\n\n' +
-        [tasks.length ? '請到公司系統更新狀態、最新進度與下一步。' : '', maint.length ? '保養完請到「資材 → 保養檔」登記。' : ''].filter(Boolean).join(''),
+        [contracts.length ? '合約要求做完請到專案的「合約要求」改成已完成。' : '', tasks.length ? '請到公司系統更新狀態、最新進度與下一步。' : '', maint.length ? '保養完請到「資材 → 保養檔」登記。' : ''].filter(Boolean).join(''),
     });
     sent++;
     tasks.forEach(t => logs.push({ account, ref_id: t.id, reason: t.light, sent_on: today }));
+    contracts.forEach(c => logs.push({ account, ref_id: c.id, reason: '合約' + c.light, sent_on: today }));
     maint.forEach(i => logs.push({ account, ref_id: i.id, reason: '保養' + i.maint_status, sent_on: today }));
   });
   withScriptLock_(() => repo_('reminder_log').insertMany(logs, 'system'));
-  return { sent, tasks: logs.length - Object.keys(maintByOwner).reduce((n, a) => n + maintByOwner[a].length, 0),
-    maintenance: Object.keys(maintByOwner).reduce((n, a) => n + maintByOwner[a].length, 0) };
+  const count = m => Object.keys(m).reduce((n, a) => n + m[a].length, 0);
+  const contracts = count(contractByOwner), maintenance = count(maintByOwner);
+  return { sent, tasks: logs.filter(l => !/^(合約|保養)/.test(l.reason)).length, contracts, maintenance };
 }
 
 /** 每週五寄給 admin 與主管：專案燈號、毛利警示、待審項目、各人逾期件數。 */

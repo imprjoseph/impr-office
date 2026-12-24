@@ -118,9 +118,27 @@ function Settings() {
   };
   return (
     <Page title="設定值">
+      <Reminder />
       <Loading error={error} loading={loading && !data} />
       {data && <Table rows={data} onRow={busy ? undefined : edit} columns={[{ key: "note", label: "說明" }, { key: "value", label: "設定值" }, { key: "key", label: "代號", hideSm: true }]} />}
     </Page>
+  );
+}
+
+/** 每日提醒信：沒有排程就不會寄，管理者按一次即可開啟。 */
+function Reminder() {
+  const { data, reload } = useLoad<{ installed: boolean; last_sent: string | null }>("reminder.status");
+  const { busy, run } = useAction();
+  if (!data) return null;
+  const go = async () => {
+    if (!confirm("開啟後，系統會在平日早上 8:30 左右寄待辦提醒信給有到期事項的同仁，並在每週五 17:00 寄週報給主管。要開啟嗎？")) return;
+    if (await run(() => call("reminder.install"), "已開啟每日提醒信")) reload();
+  };
+  return (
+    <div className={"banner" + (data.installed ? "" : " warn")}>
+      <span>每日提醒信（工作、合約要求、資材保養）：<b>{data.installed ? "已開啟" : "這個帳號沒有設定排程"}</b>{data.last_sent ? "・最近一次寄信 " + data.last_sent.replace(/-/g, "/") : "・還沒寄過信"}</span>
+      {!data.installed && <button className="btn" disabled={busy} onClick={go}>開啟每日提醒信</button>}
+    </div>
   );
 }
 

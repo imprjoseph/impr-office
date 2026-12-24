@@ -67,6 +67,7 @@ const ProjectService = {
       meetings: sortBy_(repo_('meetings').findWhere(m => m.project_id === id), 'meeting_date').reverse(),
       bookings: repo_('supplier_bookings').findWhere(b => b.project_id === id && b.status !== BOOKING_STATUS.CANCELLED),
       surveys: SurveyService.forProject(id),
+      contracts: ContractService.forProject(id),
       budget: finance && typeof BudgetService !== 'undefined' ? BudgetService.forProject(id) : null,
       canSeeFinance: finance,
     };
@@ -128,7 +129,7 @@ const ProjectService = {
       if (loans.length) blockers.push(loans.length + ' 筆借用中的資材（請先歸還）');
       if (blockers.length) throw new AppError(ERROR_CODES.VALIDATION, '「' + p.name + '」還有 ' + blockers.join('、') + '，不能刪除；不做了可以改成「暫停」');
       const counts = {};
-      ['project_tasks', 'meetings', 'budget_lines', 'project_changes', 'site_surveys'].forEach(table => {
+      ['project_tasks', 'meetings', 'budget_lines', 'project_changes', 'site_surveys', 'contract_items'].forEach(table => {
         const ids = repo_(table).findWhere(r => r.project_id === id).map(r => r.id);
         repo_(table).markDeletedMany(ids, ctx.account);
         counts[table] = ids.length;
@@ -157,6 +158,7 @@ const ProjectService = {
       const merged = Object.assign({}, snapshot.record, patch);
       if (merged.start_date && merged.end_date) assertDateRange_(merged.start_date, merged.end_date);
       const saved = repo.writeSnapshot(snapshot, patch, ctx.account);
+      if ('start_date' in patch || 'end_date' in patch) ContractService.shiftForProject(snapshot.record, merged, ctx.account);
       if ('margin_threshold' in patch && typeof BudgetService !== 'undefined') BudgetService.recalc(id, ctx.account);
       return this.present(ctx, repo_('projects').findById(id) || saved);
     });
@@ -662,7 +664,7 @@ function projectRoutes_() {
     'project.options': { roles: INTERNAL_ROLES_, handler: () =>
       ({ stages: PROJECT_STAGES, statuses: TASK_STATUSES, priorities: TASK_PRIORITIES, categories: TASK_CATEGORIES }) },
     'project.list': { roles: INTERNAL_ROLES_, prefetch: PROJECT_LIST_TABLES_, resultCache: { tables: PROJECT_LIST_TABLES_ }, handler: (p, ctx) => ProjectService.list(ctx) },
-    'project.get': { roles: INTERNAL_ROLES_, prefetch: ['projects', 'people', 'clients', 'suppliers', 'supplier_bookings', 'project_tasks', 'meetings', 'budget_lines', 'site_surveys', 'project_changes', 'expense_claims', 'attendance', 'dispatch_assignments'], handler: (p, ctx) => ProjectService.get(requireString_(p, 'id'), ctx) },
+    'project.get': { roles: INTERNAL_ROLES_, prefetch: ['projects', 'people', 'clients', 'suppliers', 'supplier_bookings', 'project_tasks', 'meetings', 'budget_lines', 'site_surveys', 'contract_items', 'project_changes', 'expense_claims', 'attendance', 'dispatch_assignments'], handler: (p, ctx) => ProjectService.get(requireString_(p, 'id'), ctx) },
     'project.create': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
       ProjectService.create(pickAllowed_(p.record || {}, PROJECT_FIELDS_, '專案'), ctx, {
         applyTemplate: p.applyTemplate === true, copyFrom: p.copyFrom ? requireString_(p, 'copyFrom') : null, keepOwners: p.keepOwners === true,

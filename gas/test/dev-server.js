@@ -87,6 +87,13 @@ env.aiHandler = (body, url) => {
   if (body.tools) return { type: 'message', stop_reason: 'end_turn', usage: { input_tokens: 100, output_tokens: 50 }, content: [{ type: 'text',
     text: '## 單位簡介\n（本機示範）這裡會是 AI 上網查到的單位簡介。\n\n## 近期重點\n- 示範重點一\n\n## 既有新聞稿寫法\n- 標題常用「主題＋活動名稱」\n- 導言先寫首長與活動目的',
     citations: [{ type: 'web_search_result_location', url: 'https://www.hpa.gov.tw/', title: '示範來源：國民健康署' }] }] };
+  if (/合約管理專員/.test(body.system)) return { type: 'message', stop_reason: 'end_turn', usage: { input_tokens: 300, output_tokens: 200 }, content: [{ type: 'text',
+    text: (/這次只列「條款/.test(body.system) ? [{ sign_date: day(-5) },
+      { category: '保險', title: '投保公共意外責任險並繳交保單', detail: '每人 300 萬、每事故 1,500 萬', clause: '第 13 條', penalty: '未投保不予付款', base: 'event_start', offset: -14, due_rule: '活動前 14 日' },
+      { category: '提交文件', title: '提送工作計畫書 3 份', detail: '含人力配置與時程', clause: '第 7 條', penalty: '每逾 1 日罰千分之一', base: 'sign', offset: 7, workday: true, due_rule: '簽約次日起 7 個工作天' },
+      { category: '驗收結案', title: '繳交成果報告', detail: '紙本 2 份與電子檔', clause: '第 9 條', base: 'event_end', offset: 20, due_rule: '活動結束後 20 日' },
+      { category: '智財保密', title: '個資於結案後銷毀', detail: '報名名單不得留存', clause: '第 16 條' }]
+      : [{ category: '交付項目', title: '活動攝影精修 50 張', detail: '含人物特寫', clause: '報價第 8 項', due_date: day(3), due_rule: day(3) }]).map(x => JSON.stringify(x)).join('\n') }] };
   if (/會議秘書/.test(body.system)) return { type: 'message', stop_reason: 'end_turn', usage: { input_tokens: 300, output_tokens: 200 }, content: [{ type: 'text', text: JSON.stringify({
     summary: '（本機示範）確認主視覺下週定稿，場地改用二樓大廳；報名截止日延後一週。', decisions: ['主視覺採 B 案', '報名截止延到 12/10'],
     actions: [{ title: '主視覺 B 案修改後送客戶', owner_account: 'amy', due_date: day(3) }, { title: '通知場地改二樓大廳', owner_account: 'hazel', due_date: day(2) }, { title: '更新報名頁截止日', owner_account: '', due_date: '' }],

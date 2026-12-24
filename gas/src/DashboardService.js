@@ -19,6 +19,8 @@ const DashboardService = {
       tenders: TenderService.dueFor(ctx.account, today),
       // 場勘表還沒印（含還沒排場勘）：主管看全部，其他人看自己當 PM 的
       surveys: SurveyService.unprinted().filter(x => ctx.role === ROLES.ADMIN || ctx.role === ROLES.MANAGER || x.pm_account === ctx.account),
+      // 合約要求：期限前一週內與逾期的；主管看全部，其他人看自己負責或自己當 PM 的
+      contracts: ContractService.due(today).filter(x => isApprover || x.owner === ctx.account || x.pm_account === ctx.account).slice(0, 50),
       myExpenses: ExpenseService.list('mine', ctx).filter(e => e.status !== EXPENSE_STATUS.PAID).slice(0, 10),
       myLoans: InventoryService.loans().filter(l => l.borrower_account === ctx.account && l.status === LOAN_STATUS.OUT),
       approvals: null,
@@ -43,7 +45,7 @@ const DashboardService = {
 
 /** 首頁會讀到的表；審核、財務區塊的表只有看得到的人才讀。 */
 function dashboardTables_(ctx) {
-  const t = ['projects', 'people', 'project_tasks', 'budget_lines', 'tenders', 'site_surveys', 'expense_claims', 'inventory', 'inventory_units', 'loans'];
+  const t = ['projects', 'people', 'project_tasks', 'budget_lines', 'tenders', 'site_surveys', 'contract_items', 'expense_claims', 'inventory', 'inventory_units', 'loans'];
   if (hasRole_(ctx, [ROLES.ADMIN, ROLES.MANAGER])) t.push('attendance', 'leaves', 'overtime', 'corrections');
   return t;
 }
@@ -66,6 +68,11 @@ function adminRoutes_() {
         const a = updateArgs_(p, SETTING_FIELDS_, '設定');
         return updateRecord_('settings', a.id, a.expected, a.patch, ctx.account);
       } },
+      // 每日提醒信有沒有開：看排程，也看最近一次寄信的日期（排程可能是別的帳號建的）
+      'reminder.status': { roles: admin, handler: () => ({
+        installed: ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'runDailyReminders'),
+        last_sent: repo_('reminder_log').findAll().reduce((m, r) => (String(r.sent_on || '') > m ? String(r.sent_on) : m), '') || null }) },
+      'reminder.install': { roles: admin, handler: (p, ctx) => { installTriggers(); withScriptLock_(() => audit_(ctx, 'reminder.install', 'settings', null, {})); return { installed: true }; } },
       'audit.list': { roles: admin, handler: () => sortBy_(repo_('audit_log').findAll(), 'created_at').reverse().slice(0, 500) },
     },
     crudRoutes_('holiday', 'holidays', { read: INTERNAL_ROLES_, write: admin, fields: ['holiday_date', 'name', 'kind'], label: '假日',

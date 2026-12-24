@@ -117,6 +117,10 @@ const TABLES = {
   site_surveys: { prefix: 'svy', cache: false, columns: cols_(
     'project_id!, survey_date:date!, location!, venue_address, venue_contact, surveyor_accounts, event_type, est_attendance:num, ' +
     'requirement_file, requirements, checks, conclusion, risks, next_steps, status!, printed_at:dt, printed_by, task_id, venue_setting') },
+  // 合約要求事項：合約、報價單、需求書答應要做的事；due_base/due_offset 是跟著活動日算的期限
+  contract_items: { prefix: 'cti', cache: false, columns: cols_(
+    'project_id!, source, source_file, category!, title!, detail, clause, penalty, due_date:date, due_rule, due_base, due_offset:num, ' +
+    'owner_account, status!, done_at:dt, done_by, note') },
   price_refs: { prefix: 'prc', cache: false, columns: cols_(
     'item!, type, vendor_name, supplier_id, unit_price:num, unit, note, quoted_at:date, ' +
     // 對客戶報價參考單價（填在公司估算那一列）；做預算時帶入「報價」欄

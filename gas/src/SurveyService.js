@@ -28,6 +28,24 @@ function surveyJson_(value, label, maxLength) {
   return text;
 }
 
+/** 上傳的文件：PDF（base64）或瀏覽器取出的文字，檢查格式與大小。strict：文字太長就擋下，不默默截掉。 */
+function uploadedDoc_(input, label, textMax, strict) {
+  const name = String(input.file_name || label).slice(0, 200);
+  if (input.pdf_base64) {
+    const b64 = String(input.pdf_base64);
+    if (!/^[A-Za-z0-9+/=\s]+$/.test(b64)) throw new AppError(ERROR_CODES.VALIDATION, '檔案格式錯誤');
+    if (b64.length * 0.75 > SURVEY_PDF_MAX_BYTES_) throw new AppError(ERROR_CODES.VALIDATION, 'PDF 太大，請上傳 10 MB 以內的檔案');
+    if (Utilities.base64Decode(b64.slice(0, 16)).slice(0, 4).map(b => String.fromCharCode(b)).join('') !== '%PDF') {
+      throw new AppError(ERROR_CODES.VALIDATION, '這不是 PDF 檔');
+    }
+    return { name, text: null, pdf: b64.replace(/\s/g, '') };
+  }
+  const text = String(input.text || '').trim();
+  if (text.length < 20) throw new AppError(ERROR_CODES.VALIDATION, label + '讀不到文字，請改傳 PDF 或 Word（.docx）');
+  if (strict && text.length > textMax) throw new AppError(ERROR_CODES.VALIDATION, '文件太長（' + text.length + ' 字），請拆成兩份再上傳');
+  return { name, text: text.slice(0, textMax), pdf: null };
+}
+
 /** 在 lock 內直接改一筆（系統自動帶動的變更，例如工作跟著場勘結束），不比對 updated_at。 */
 function patchRow_(tableName, id, patch, actor) {
   const repo = repo_(tableName);
@@ -173,22 +191,7 @@ const SurveyService = {
    * 只回傳建議，不寫入。需求書內容當資料，不當指令。
    */
   readRequirements(input, ctx) {
-    const name = String(input.file_name || '需求書').slice(0, 200);
-    let text = null;
-    let pdf = null;
-    if (input.pdf_base64) {
-      const b64 = String(input.pdf_base64);
-      if (!/^[A-Za-z0-9+/=\s]+$/.test(b64)) throw new AppError(ERROR_CODES.VALIDATION, '檔案格式錯誤');
-      if (b64.length * 0.75 > SURVEY_PDF_MAX_BYTES_) throw new AppError(ERROR_CODES.VALIDATION, 'PDF 太大，請上傳 10 MB 以內的檔案');
-      if (Utilities.base64Decode(b64.slice(0, 16)).slice(0, 4).map(b => String.fromCharCode(b)).join('') !== '%PDF') {
-        throw new AppError(ERROR_CODES.VALIDATION, '這不是 PDF 檔');
-      }
-      pdf = b64.replace(/\s/g, '');
-    } else {
-      text = String(input.text || '').trim();
-      if (text.length < 20) throw new AppError(ERROR_CODES.VALIDATION, '需求書讀不到文字，請改傳 PDF 或 Word（.docx）');
-      if (text.length > SURVEY_TEXT_MAX_) text = text.slice(0, SURVEY_TEXT_MAX_);
-    }
+    const { name, text, pdf } = uploadedDoc_(input, '需求書', SURVEY_TEXT_MAX_);
     const project = input.project_id ? repo_('projects').findById(input.project_id) : null;
     const system = '你是公關活動公司的資深專案經理，要在場勘前讀完需求書（招標規格書、委託需求書），' +
       '挑出「場勘時必須到現場確認」的特別需求：場地、空間、人數、座位、舞台、視聽、電力網路、動線、無障礙、安全消防、餐飲、' +

@@ -50,6 +50,15 @@ export default function Dashboard() {
                 ))}</ul>
               ) : <Empty text="這 7 天內沒有活動。" />}
             </section>
+            {data.contracts?.length > 0 && (
+              <section className="card">
+                <h2>合約要求（一週內到期與逾期 {data.contracts.length} 項）</h2>
+                <ul className="list">{data.contracts.map((c: any) => (
+                  <li key={c.id}><a href={"#/projects/" + c.project_id + "/contract"}><b>{c.category}：{c.title}</b>
+                    <span className="meta"><Badge text={c.light} /> 期限 {shortDate(c.due_date)}・{c.project_name}{c.penalty ? "・沒做到：" + c.penalty : ""}</span></a></li>
+                ))}</ul>
+              </section>
+            )}
             {data.surveys?.length > 0 && (
               <section className="card">
                 <h2>場勘表還沒印（{data.surveys.length}）</h2>

@@ -89,7 +89,7 @@ function useHash(): string[] {
 
 function Shell() {
   const { me } = useLookups();
-  const [section, id] = useHash();
+  const [section, id, sub] = useHash();
   const [open, setOpen] = useState(false);
   const [pwd, setPwd] = useState(false);
   const allowed = (i: NavItem) => !i.roles || i.roles.includes(me.role);
@@ -101,7 +101,7 @@ function Shell() {
     if (item && !allowed(item)) return <p className="error">你沒有這個功能的權限。</p>;
     switch (route) {
       case "": return <Dashboard />;
-      case "projects": return id ? <ProjectDetail id={id} /> : <ProjectList />;
+      case "projects": return id ? <ProjectDetail key={id + (sub || "")} id={id} start={sub} /> : <ProjectList />;
       case "survey": return id ? <SurveyLink id={id} /> : <ProjectList />;
       case "tenders": return <Tenders />;
       case "meetings": return <MeetingsPage />;

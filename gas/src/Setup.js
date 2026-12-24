@@ -6,6 +6,7 @@
 const DEFAULT_SETTINGS_ = [
   ['margin_threshold', '0.2', '專案毛利率低於這個比例就標示毛利警示（0.2 = 20%）'],
   ['remind_due_days', '3', '工作截止前幾天開始提醒'],
+  ['contract_remind_days', '7', '合約要求事項期限前幾天開始提醒'],
   ['remind_stale_days', '3', '工作幾天沒更新就提醒'],
   ['remind_cooldown_days', '2', '同一件工作提醒後隔幾天才再提醒'],
   ['escalate_overdue_days', '3', '逾期幾天後副本給主管'],
