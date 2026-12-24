@@ -218,6 +218,39 @@ const TaskService = {
     });
   },
 
+  /**
+   * 複製其他專案的工作：先預覽。截止日依兩案活動日期的差距平移（原本活動前 30 天，新案也是活動前 30 天），
+   * 任一案沒填活動日期就留空白。這個專案已有的同名工作標出來，不會重複。
+   */
+  copyPreview(projectId, fromId) {
+    const c = copyContext_(projectId, fromId);
+    return {
+      from_start_date: c.from.start_date || null, start_date: c.project.start_date || null, pm_account: c.project.pm_account || null,
+      items: c.tasks.map(t => ({
+        id: t.id, category: t.category, title: t.title, priority: t.priority || '中', status: t.status,
+        owner_account: c.activeOwner(t.owner_account), due_date: c.shift(t.due_date), exists: !!c.have[normName_(t.title)],
+      })),
+    };
+  },
+
+  /**
+   * 只帶工作內容（項目、分類、重要性、備註、日期）；狀態從「未開始」起算，進度、卡關、會議關聯不帶。
+   * keepOwners：沿用原負責人與協辦人（已離職的改由這個專案的 PM 負責）；否則全部由這個專案的 PM 負責。
+   */
+  copyFromProject(projectId, fromId, taskIds, keepOwners, ctx) {
+    return withScriptLock_(() => {
+      const c = copyContext_(projectId, fromId);
+      const want = {};
+      taskIds.forEach(id => { want[id] = true; });
+      return this.insertMany_(c.tasks.filter(t => want[t.id] && !c.have[normName_(t.title)]).map(t => ({
+        project_id: projectId, category: t.category, title: t.title, priority: t.priority || '中', note: t.note || null,
+        start_date: c.shift(t.start_date), due_date: c.shift(t.due_date),
+        owner_account: (keepOwners && c.activeOwner(t.owner_account)) || c.project.pm_account || null,
+        assistant_account: (keepOwners && c.activeOwner(t.assistant_account)) || null,
+      })), ctx);
+    });
+  },
+
   // 呼叫端持有 lock。工作編號沿用追蹤表的 T-流水號，跨專案唯一，口頭溝通說「T-116」就找得到。
   insertMany_(rows, ctx) {
     if (!rows.length) return [];
@@ -432,6 +465,26 @@ function templatesFor_(project) {
   return sortBy_(repo_('task_templates').findAll().filter(t => templateAppliesTo_(t, type)), 'sort');
 }
 
+function copyContext_(projectId, fromId) {
+  if (projectId === fromId) throw new AppError(ERROR_CODES.VALIDATION, '請選擇其他專案');
+  prefetch_(['projects', 'project_tasks', 'people']);
+  const project = repo_('projects').findById(projectId);
+  if (!project) throw new AppError(ERROR_CODES.NOT_FOUND, '找不到專案');
+  const from = repo_('projects').findById(fromId);
+  if (!from) throw new AppError(ERROR_CODES.NOT_FOUND, '找不到要複製的專案');
+  const have = {};
+  repo_('project_tasks').findWhere(t => t.project_id === projectId).forEach(t => { have[normName_(t.title)] = true; });
+  const active = {};
+  repo_('people').findAll().forEach(p => { if (p.active !== false) active[p.account] = true; });
+  const days = project.start_date && from.start_date ? daysBetween_(from.start_date, project.start_date) : null;
+  return {
+    project, from, have,
+    tasks: sortBy_(repo_('project_tasks').findWhere(t => t.project_id === fromId), 'due_date'),
+    shift: date => (date && days !== null ? addDays_(date, days) : null),
+    activeOwner: account => (account && active[account] ? account : null),
+  };
+}
+
 function taskFromTemplate_(project, t) {
   return {
     project_id: project.id,
@@ -557,6 +610,10 @@ function projectRoutes_() {
       softDeleteRecord_('project_tasks', requireString_(p, 'id'), requireString_(p, 'expectedUpdatedAt'), ctx.account).id },
     'task.mine': { roles: INTERNAL_ROLES_, handler: (p, ctx) => TaskService.mine(ctx) },
     'task.templatePreview': { roles: INTERNAL_ROLES_, handler: p => TaskService.templatePreview(requireString_(p, 'project_id')) },
+    'task.copyPreview': { roles: INTERNAL_ROLES_, handler: p => TaskService.copyPreview(requireString_(p, 'project_id'), requireString_(p, 'from_project_id')) },
+    'task.copyFromProject': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
+      TaskService.copyFromProject(requireString_(p, 'project_id'), requireString_(p, 'from_project_id'),
+        requireArray_(p, 'task_ids').map(String), p.keep_owners === true, ctx) },
     'task.addFromTemplates': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
       TaskService.addFromTemplates(requireString_(p, 'project_id'), requireArray_(p, 'template_ids').map(String), ctx) },
     'meeting.create': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>

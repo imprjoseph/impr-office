@@ -233,6 +233,7 @@ function Tasks({ project, tasks, options, reload }: { project: any; tasks: any[]
   const [editing, setEditing] = useState<any | null | undefined>(undefined);
   const [filter, setFilter] = useState("open");
   const [importing, setImporting] = useState(false);
+  const [copying, setCopying] = useState(false);
   const { busy, run } = useAction();
   // 狀態與進度改動先顯示在畫面上，停手 1.5 秒後一次寫入
   const queue = useSaveQueue("task.updateMany", reload);
@@ -266,16 +267,19 @@ function Tasks({ project, tasks, options, reload }: { project: any; tasks: any[]
         <span className="spacer" />
         {(queue.waiting > 0 || queue.saving > 0) && <span className="muted small save-state">{queue.saving > 0 ? "儲存中…" : queue.waiting + " 項待儲存"}</span>}
         <button className="btn" onClick={() => setImporting(true)}>代入參考工作</button>
+        <button className="btn" onClick={() => setCopying(true)}>複製其他專案</button>
         <button className="btn primary" onClick={() => setEditing(null)}>＋ 新增工作</button>
       </div>
       {tasks.length === 0 && (
         <div className="card hint-card">
           <b>這個專案還沒有工作。</b>
-          <span className="muted">可以依活動類型「{project.project_type || "其他"}」代入參考工作項目，再勾選要用的。</span>
+          <span className="muted">可以依活動類型「{project.project_type || "其他"}」代入參考工作項目，或複製以前類似專案的工作，再勾選要用的。</span>
           <button className="btn primary" onClick={() => setImporting(true)}>代入參考工作</button>
+          <button className="btn" onClick={() => setCopying(true)}>複製其他專案</button>
         </div>
       )}
       {importing && <TemplateImport project={project} onClose={() => setImporting(false)} onDone={() => { setImporting(false); reload(); }} />}
+      {copying && <TaskCopy project={project} onClose={() => setCopying(false)} onDone={() => { setCopying(false); reload(); }} />}
       <Table rows={rows} onRow={t => setEditing(t)} empty="沒有工作。" columns={[
         { key: "light", label: "燈號", render: t => <Badge text={t.light} /> },
         { key: "title", label: "工作", render: t => <><b>{t.title}</b><small className="muted block">{t.code}・{t.category || "未分類"}{t.next_step ? "・下一步：" + t.next_step : ""}</small></> },
@@ -339,6 +343,85 @@ function TemplateImport({ project, onClose, onDone }: { project: any; onClose: (
         </div>
       </>}
     </Modal>
+  );
+}
+
+/** 複製其他專案的工作：先選專案，再勾選工作；截止日依兩案活動日期的差距平移，狀態從未開始起算。 */
+function TaskCopy({ project, onClose, onDone }: { project: any; onClose: () => void; onDone: () => void }) {
+  const list = useLoad<any[]>("project.list");
+  const [q, setQ] = useState("");
+  const [from, setFrom] = useState<any | null>(null);
+  // 同活動類型的排前面，其餘照活動日期新到舊
+  const sameType = (p: any) => (p.project_type || "其他") === (project.project_type || "其他");
+  const rows = (list.data || []).filter(p => p.id !== project.id && p.stats.total > 0 &&
+    (!q || (p.name + p.code + (p.client_name || "")).toLowerCase().includes(q.toLowerCase())))
+    .sort((a, b) => Number(sameType(b)) - Number(sameType(a)));
+  return (
+    <Modal title={from ? "複製「" + from.name + "」的工作" : "複製其他專案的工作"} onClose={onClose} wide>
+      {from ? <TaskCopyPick key={from.id} project={project} from={from} onBack={() => setFrom(null)} onDone={onDone} /> : <>
+        <p className="muted small">選一個專案，下一步再勾選要複製的工作。同活動類型的排在前面。</p>
+        <div className="toolbar"><input type="search" placeholder="搜尋名稱、編號、客戶" value={q} onChange={e => setQ(e.target.value)} aria-label="搜尋要複製的專案" /></div>
+        <Loading error={list.error} loading={list.loading && !list.data} />
+        {list.data && <Table rows={rows} onRow={setFrom} empty="沒有可以複製的專案。" columns={[
+          { key: "name", label: "專案", render: p => <><b>{p.name}</b><small className="muted block">{p.code}・{p.project_type || "其他"}・{p.client_name || "—"}</small></> },
+          { key: "start_date", label: "活動日", render: p => p.start_date ? p.start_date.replace(/-/g, "/") : "—" },
+          { key: "total", label: "工作", num: true, render: p => p.stats.total + " 項" },
+        ]} />}
+      </>}
+    </Modal>
+  );
+}
+
+function TaskCopyPick({ project, from, onBack, onDone }: { project: any; from: any; onBack: () => void; onDone: () => void }) {
+  const lk = useLookups();
+  const ids = { project_id: project.id, from_project_id: from.id };
+  const { data, error, loading } = useLoad<any>("task.copyPreview", ids);
+  const [picked, setPicked] = useState<Record<string, boolean> | null>(null);
+  const [keepOwners, setKeepOwners] = useState(false);
+  const { busy, run } = useAction();
+  const items: any[] = data?.items || [];
+  const open = items.filter(i => !i.exists);
+  // 原專案取消的工作預設不勾
+  const sel = picked || Object.fromEntries(open.map(i => [i.id, i.status !== "取消"]));
+  const chosen = open.filter(i => sel[i.id]);
+  const toggle = (id: string) => setPicked({ ...sel, [id]: !sel[id] });
+  const all = (on: boolean) => setPicked(Object.fromEntries(open.map(i => [i.id, on])));
+  const ownerOf = (i: any) => (keepOwners && i.owner_account) || data.pm_account;
+  const add = async () => {
+    const r = await run(() => call<any[]>("task.copyFromProject", { ...ids, task_ids: chosen.map(i => i.id), keep_owners: keepOwners }), "已複製 " + chosen.length + " 項工作");
+    if (r) onDone();
+  };
+  return (
+    <>
+      <Loading error={error} loading={loading && !data} />
+      {data && <>
+        <p className="muted small">
+          {data.start_date && data.from_start_date && "截止日已依活動日期推算（" + data.from_start_date.replace(/-/g, "/") + " → " + data.start_date.replace(/-/g, "/") + "）。"}
+          複製後狀態都是「未開始」，不帶原本的進度；專案裡已經有的同名工作不會重複加入。
+        </p>
+        {!(data.start_date && data.from_start_date) && <p className="error">
+          {data.start_date ? "原專案" : "這個專案"}沒有填活動日期，無法推算截止日，複製後截止日會是空白。{!data.start_date && "建議先到「編輯專案」填活動日期。"}</p>}
+        <div className="toolbar"><button className="btn small" onClick={() => all(true)}>全選</button><button className="btn small" onClick={() => all(false)}>全不選</button>
+          <span className="muted small">已選 {chosen.length} 項</span><span className="spacer" />
+          <select className="btn" value={keepOwners ? "keep" : "pm"} onChange={e => setKeepOwners(e.target.value === "keep")} aria-label="負責人">
+            <option value="pm">負責人：本專案 PM</option><option value="keep">負責人：沿用原專案</option>
+          </select></div>
+        <div className="table-wrap"><table><thead><tr><th></th><th>截止</th><th>分類</th><th>工作項目</th><th className="hide-sm">負責人</th></tr></thead>
+          <tbody>{items.map(i => (
+            <tr key={i.id} className={i.exists ? "muted" : "clickable"} onClick={() => !i.exists && toggle(i.id)}>
+              <td><input type="checkbox" disabled={i.exists} checked={!i.exists && !!sel[i.id]} onChange={() => toggle(i.id)} onClick={e => e.stopPropagation()} aria-label={i.title} /></td>
+              <td>{i.due_date ? shortDate(i.due_date) : "—"}</td>
+              <td>{i.category || "未分類"}</td>
+              <td>{i.title}{i.exists ? <small className="block">已在專案中</small> : i.status === "取消" && <small className="muted block">原專案已取消</small>}</td>
+              <td className="hide-sm">{lk.nameOf(ownerOf(i))}</td>
+            </tr>
+          ))}</tbody></table></div>
+      </>}
+      <div className="modal-foot">
+        <button className="btn" onClick={onBack}>← 換專案</button>
+        <button className="btn primary" disabled={busy || !chosen.length} onClick={add}>{busy ? "複製中…" : "複製 " + chosen.length + " 項工作"}</button>
+      </div>
+    </>
   );
 }
 

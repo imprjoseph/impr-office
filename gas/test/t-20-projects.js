@@ -211,6 +211,39 @@ module.exports = (test, { assert }) => {
     assert.strictEqual(call('hazel', 'task.addFromTemplates', { project_id: project.id, template_ids: ids }).length, 0);
     assert.ok(added.every(t => t.owner_account === 'hazel' && t.note));
   });
+  test('[專案] 複製其他專案的工作：截止日依活動日平移、狀態重來、不帶進度；同名略過；負責人可沿用，離職的改 PM', ({ app, call }) => {
+    call('boss', 'people.sync');
+    const src = call('hazel', 'project.create', { record: { name: '去年論壇', start_date: '2027-03-31' } }).project;
+    const mk = r => call('hazel', 'task.create', { project_id: src.id, record: r });
+    const a = mk({ title: '主視覺', category: '視覺設計', priority: '高', owner_account: 'amy', assistant_account: 'hazel', start_date: '2027-02-20', due_date: '2027-03-01',
+      note: '完成判斷：主辦確認', status: '已完成', progress_note: '定稿' });
+    const b = mk({ title: '場勘', owner_account: 'gone', due_date: '2027-03-10' });
+    const c = mk({ title: '簽約', due_date: '2027-02-01' });
+    const dst = call('mgr', 'project.create', { record: { name: '今年論壇', start_date: '2028-03-31', pm_account: 'hazel' } }).project;
+    call('hazel', 'task.create', { project_id: dst.id, record: { title: '簽 約' } });
+    const args = { project_id: dst.id, from_project_id: src.id };
+    const pv = call('amy', 'task.copyPreview', args);
+    assert.deepStrictEqual(pv.items.map(i => [i.title, i.exists, i.owner_account]), [['簽約', true, null], ['主視覺', false, 'amy'], ['場勘', false, null]]);
+    const ids = { ...args, task_ids: [a.id, b.id, c.id] };
+    const made = call('hazel', 'task.copyFromProject', { ...ids, keep_owners: true });
+    assert.deepStrictEqual(made.map(t => t.title), ['主視覺', '場勘']);
+    const [m, n] = made;
+    // 2027-03-31 → 2028-03-31 相差 366 天：活動前 30 天還是活動前 30 天
+    assert.strictEqual(m.due_date, app.addDays_('2028-03-31', -30));
+    assert.strictEqual(m.due_date, pv.items[1].due_date);
+    assert.strictEqual(m.start_date, app.addDays_('2028-03-31', -39));
+    assert.deepStrictEqual([m.status, m.priority, m.category, m.note, m.owner_account, m.assistant_account], ['未開始', '高', '視覺設計', '完成判斷：主辦確認', 'amy', 'hazel']);
+    assert.ok(!m.progress_note && !m.done_at);
+    assert.strictEqual(n.owner_account, 'hazel');
+    assert.strictEqual(call('hazel', 'task.copyFromProject', ids).length, 0);
+    assert.strictEqual(call('hazel', 'project.get', { id: src.id }).tasks.length, 3);
+    // 沒填活動日期：可以複製，截止日空白；不沿用時全部給 PM
+    const nodate = call('hazel', 'project.create', { record: { name: '日期未定' } }).project;
+    const free = call('hazel', 'task.copyFromProject', { ...ids, project_id: nodate.id });
+    assert.ok(free.length === 3 && free.every(t => !t.due_date && t.owner_account === 'hazel' && !t.assistant_account));
+    assert.throws(() => call('hazel', 'task.copyPreview', { project_id: src.id, from_project_id: src.id }), /其他專案/);
+    assert.throws(() => call('pt1', 'task.copyPreview', args), e => e.code === 'FORBIDDEN_ERROR');
+  });
   test('[專案] 只有一個客戶欄：選客戶自動帶名稱、清掉也清名稱；舊資料只有名稱時自動對上同名客戶', ({ call, app }) => {
     const c = call('hazel', 'client.create', { record: { name: '數位發展部' } });
     const p = call('hazel', 'project.create', { record: { name: '數位論壇', client_id: c.id } }).project;
