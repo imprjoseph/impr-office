@@ -316,6 +316,8 @@ function Tasks({ project, tasks, options, reload }: { project: any; tasks: any[]
     const r = await run(() => call("task.delete", { id: editing.id, expectedUpdatedAt: editing.updated_at }), "已刪除");
     if (r) { setEditing(undefined); reload(); }
   };
+  // 批次刪除只開放主管與管理者（後端也會擋）
+  const canPick = lk.can("admin", "manager");
   // 只算畫面上看得到的：切換「未完成／我的／全部」後，看不到的不會被一起刪掉
   const chosen = rows.filter(t => picked[t.id]);
   const allPicked = rows.length > 0 && chosen.length === rows.length;
@@ -363,10 +365,10 @@ function Tasks({ project, tasks, options, reload }: { project: any; tasks: any[]
         </div>
       )}
       <Table rows={rows} onRow={t => setEditing(t)} empty="沒有工作。" columns={[
-        { key: "pick", label: <label className="pick"><input type="checkbox" checked={allPicked} aria-label="全選"
+        ...(canPick ? [{ key: "pick", label: <label className="pick"><input type="checkbox" checked={allPicked} aria-label="全選"
           ref={el => { if (el) el.indeterminate = chosen.length > 0 && !allPicked; }}
           onChange={() => setPicked(allPicked ? {} : Object.fromEntries(rows.map(t => [t.id, true])))} /></label>,
-          render: t => <label className="pick" onClick={e => e.stopPropagation()}><input type="checkbox" checked={!!picked[t.id]} onChange={() => toggle(t.id)} aria-label={"勾選 " + t.title} /></label> },
+          render: (t: any) => <label className="pick" onClick={e => e.stopPropagation()}><input type="checkbox" checked={!!picked[t.id]} onChange={() => toggle(t.id)} aria-label={"勾選 " + t.title} /></label> }] : []),
         { key: "light", label: "燈號", render: t => <Badge text={t.light} /> },
         { key: "title", label: "工作", render: t => <><b>{t.title}</b><small className="muted block">{t.code}・{t.category || "未分類"}{t.next_step ? "・下一步：" + t.next_step : ""}</small></> },
         { key: "owner", label: "負責人", render: t => lk.nameOf(t.owner_account) },

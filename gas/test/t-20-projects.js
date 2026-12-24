@@ -367,13 +367,15 @@ module.exports = (test, { assert }) => {
     const other = add(q, '別案工作');
     call('amy', 'task.update', { id: b.id, expectedUpdatedAt: b.updated_at, patch: { status: '進行中' } });
     const item = t => ({ id: t.id, expectedUpdatedAt: t.updated_at });
-    const r = call('hazel', 'task.deleteMany', { project_id: p.id, items: [a, a, b, c, other].map(item) });
+    const r = call('mgr', 'task.deleteMany', { project_id: p.id, items: [a, a, b, c, other].map(item) });
     assert.deepStrictEqual(r.removed, [a.id, c.id]);
     assert.deepStrictEqual(r.skipped.map(x => x.reason), ['別人剛改過', '已經不在這個專案']);
     assert.deepStrictEqual(call('hazel', 'project.get', { id: p.id }).tasks.map(t => t.title).sort(), ['丁', '乙'].sort());
     assert.ok(app.repo_('project_tasks').findById(other.id));
     assert.ok(app.repo_('audit_log').findAll().some(x => x.action === 'task.deleteMany' && x.entity_id === p.id));
-    assert.throws(() => call('hazel', 'task.deleteMany', { project_id: p.id, items: [] }), /勾選/);
-    assert.throws(() => call('pt1', 'task.deleteMany', { project_id: p.id, items: [item(d)] }));
+    assert.throws(() => call('mgr', 'task.deleteMany', { project_id: p.id, items: [] }), /勾選/);
+    // 只有主管與管理者能批次刪除：PM 本人、一般同仁、工讀生都不行
+    ['hazel', 'amy', 'pt1'].forEach(who => assert.throws(() => call(who, 'task.deleteMany', { project_id: p.id, items: [item(d)] }), /權限/));
+    assert.deepStrictEqual(call('boss', 'task.deleteMany', { project_id: p.id, items: [item(d)] }).removed, [d.id]);
   });
 };

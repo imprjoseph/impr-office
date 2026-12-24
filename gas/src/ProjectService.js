@@ -731,7 +731,8 @@ function projectRoutes_() {
     } },
     'task.delete': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
       softDeleteRecord_('project_tasks', requireString_(p, 'id'), requireString_(p, 'expectedUpdatedAt'), ctx.account).id },
-    'task.deleteMany': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
+    // 批次刪除影響大，只開放主管（與管理者）；其他同仁仍可單筆刪除
+    'task.deleteMany': { roles: [ROLES.ADMIN, ROLES.MANAGER], handler: (p, ctx) =>
       TaskService.removeMany(requireString_(p, 'project_id'), requireArray_(p, 'items'), ctx) },
     'task.mine': { roles: INTERNAL_ROLES_, handler: (p, ctx) => TaskService.mine(ctx) },
     'task.templatePreview': { roles: INTERNAL_ROLES_, handler: p => TaskService.templatePreview(requireString_(p, 'project_id')) },
