@@ -359,4 +359,21 @@ module.exports = (test, { assert }) => {
     assert.strictEqual(saved.find(t => t.id === a.id).status, '已完成');
     assert.strictEqual(saved.find(t => t.id === b.id).status, '進行中');
   });
+  test('[工作] 勾選批次刪除：一次刪多筆並留紀錄；別人改過的、別的專案的不刪', ({ call, app }) => {
+    const p = call('hazel', 'project.create', { record: { name: '批次刪除案', start_date: '2027-05-01' } }).project;
+    const q = call('hazel', 'project.create', { record: { name: '別的案', start_date: '2027-05-01' } }).project;
+    const add = (project, title) => call('hazel', 'task.create', { project_id: project.id, record: { title } });
+    const [a, b, c, d] = ['甲', '乙', '丙', '丁'].map(t => add(p, t));
+    const other = add(q, '別案工作');
+    call('amy', 'task.update', { id: b.id, expectedUpdatedAt: b.updated_at, patch: { status: '進行中' } });
+    const item = t => ({ id: t.id, expectedUpdatedAt: t.updated_at });
+    const r = call('hazel', 'task.deleteMany', { project_id: p.id, items: [a, a, b, c, other].map(item) });
+    assert.deepStrictEqual(r.removed, [a.id, c.id]);
+    assert.deepStrictEqual(r.skipped.map(x => x.reason), ['別人剛改過', '已經不在這個專案']);
+    assert.deepStrictEqual(call('hazel', 'project.get', { id: p.id }).tasks.map(t => t.title).sort(), ['丁', '乙'].sort());
+    assert.ok(app.repo_('project_tasks').findById(other.id));
+    assert.ok(app.repo_('audit_log').findAll().some(x => x.action === 'task.deleteMany' && x.entity_id === p.id));
+    assert.throws(() => call('hazel', 'task.deleteMany', { project_id: p.id, items: [] }), /勾選/);
+    assert.throws(() => call('pt1', 'task.deleteMany', { project_id: p.id, items: [item(d)] }));
+  });
 };

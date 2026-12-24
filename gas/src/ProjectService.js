@@ -313,6 +313,36 @@ const TaskService = {
     });
   },
 
+  /**
+   * 勾選後一次刪除（邏輯刪除，管理者可在試算表復原）。只刪指定專案裡的工作；
+   * 畫面載入後別人改過的那筆不刪，回報給前端，其餘照刪。全部合成一次寫入。
+   */
+  removeMany(projectId, items, ctx) {
+    if (!items.length) throw new AppError(ERROR_CODES.VALIDATION, '請先勾選要刪除的工作');
+    if (items.length > 500) throw new AppError(ERROR_CODES.VALIDATION, '一次最多刪除 500 項');
+    return withScriptLock_(() => {
+      const repo = repo_('project_tasks');
+      const tasks = indexBy_(repo.findWhere(t => t.project_id === projectId), 'id');
+      const removed = [], skipped = [];
+      const seen = {};
+      items.forEach(it => {
+        const id = requireString_(it || {}, 'id');
+        const expected = requireString_(it, 'expectedUpdatedAt');
+        if (seen[id]) return;
+        seen[id] = true;
+        const t = tasks[id];
+        if (!t) skipped.push({ id, title: null, reason: '已經不在這個專案' });
+        else if (t.updated_at !== expected) skipped.push({ id, title: t.title, reason: '別人剛改過' });
+        else removed.push(t);
+      });
+      if (removed.length) {
+        repo.markDeletedMany(removed.map(t => t.id), ctx.account);
+        audit_(ctx, 'task.deleteMany', 'projects', projectId, { count: removed.length, codes: removed.map(t => t.code).join(',') });
+      }
+      return { removed: removed.map(t => t.id), skipped };
+    });
+  },
+
   mine(ctx) {
     const today = todayIso_();
     const open = indexBy_(repo_('projects').findWhere(p => PROJECT_CLOSED_STAGES_.indexOf(p.stage) === -1), 'id');
@@ -701,6 +731,8 @@ function projectRoutes_() {
     } },
     'task.delete': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
       softDeleteRecord_('project_tasks', requireString_(p, 'id'), requireString_(p, 'expectedUpdatedAt'), ctx.account).id },
+    'task.deleteMany': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
+      TaskService.removeMany(requireString_(p, 'project_id'), requireArray_(p, 'items'), ctx) },
     'task.mine': { roles: INTERNAL_ROLES_, handler: (p, ctx) => TaskService.mine(ctx) },
     'task.templatePreview': { roles: INTERNAL_ROLES_, handler: p => TaskService.templatePreview(requireString_(p, 'project_id')) },
     'task.copyPreview': { roles: INTERNAL_ROLES_, handler: p => TaskService.copyPreview(requireString_(p, 'project_id'), requireString_(p, 'from_project_id')) },

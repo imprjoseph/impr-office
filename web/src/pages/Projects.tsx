@@ -9,7 +9,7 @@ import { SheetFile } from "../SheetFile";
 import { PROJECT_TYPES } from "../constants";
 import { quoteAmount, quoteFromGrid } from "../quoteImport";
 import { Grid } from "../xlsx";
-import { Badge, Field, Loading, Modal, Page, RecordForm, SavingBadge, Table, Tabs, money, pct, shortDate, todayIso, useAction, useListSave, useLoad, preload, useLookups, useSaveQueue } from "../ui";
+import { Badge, Field, Loading, Modal, Page, RecordForm, SavingBadge, Table, Tabs, money, pct, shortDate, todayIso, useAction, useListSave, useLoad, preload, useLookups, useSaveQueue, useToast } from "../ui";
 
 // 活動類型：和後端 PROJECT_TYPES 一致（「頒獎典禮」已改為「典禮」）
 export { PROJECT_TYPES };
@@ -283,11 +283,13 @@ function taskFields(options: any): Field[] {
 
 function Tasks({ project, tasks, options, reload }: { project: any; tasks: any[]; options: any; reload: () => void }) {
   const lk = useLookups();
+  const toast = useToast();
   const [editing, setEditing] = useState<any | null | undefined>(undefined);
   const [filter, setFilter] = useState("open");
   const [importing, setImporting] = useState(false);
   const [copying, setCopying] = useState(false);
   const [fromFile, setFromFile] = useState(false);
+  const [picked, setPicked] = useState<Record<string, boolean>>({});
   const { busy, run } = useAction();
   // 狀態與進度改動先顯示在畫面上，停手 1.5 秒後一次寫入
   const queue = useSaveQueue("task.updateMany", reload);
@@ -314,6 +316,21 @@ function Tasks({ project, tasks, options, reload }: { project: any; tasks: any[]
     const r = await run(() => call("task.delete", { id: editing.id, expectedUpdatedAt: editing.updated_at }), "已刪除");
     if (r) { setEditing(undefined); reload(); }
   };
+  // 只算畫面上看得到的：切換「未完成／我的／全部」後，看不到的不會被一起刪掉
+  const chosen = rows.filter(t => picked[t.id]);
+  const allPicked = rows.length > 0 && chosen.length === rows.length;
+  const unsaved = queue.waiting > 0 || queue.saving > 0;
+  const toggle = (id: string) => setPicked({ ...picked, [id]: !picked[id] });
+  const removeChosen = async () => {
+    const names = chosen.slice(0, 8).map(t => "・" + t.title).join("\n") + (chosen.length > 8 ? "\n…等 " + chosen.length + " 項" : "");
+    if (!confirm("確定刪除這 " + chosen.length + " 項工作？\n\n" + names)) return;
+    const r = await run(() => call<{ removed: string[]; skipped: any[] }>("task.deleteMany",
+      { project_id: project.id, items: chosen.map(t => ({ id: t.id, expectedUpdatedAt: t.updated_at })) }));
+    if (!r) return;
+    toast("已刪除 " + r.removed.length + " 項工作" + (r.skipped.length ? "；" + r.skipped.length + " 項沒有刪（別人剛改過或已刪除），請確認後再試" : ""), r.skipped.length ? "err" : "ok");
+    setPicked({});
+    reload();
+  };
   return (
     <>
       <div className="toolbar">
@@ -337,7 +354,19 @@ function Tasks({ project, tasks, options, reload }: { project: any; tasks: any[]
       {importing && <TemplateImport project={project} onClose={() => setImporting(false)} onDone={() => { setImporting(false); reload(); }} />}
       {fromFile && <TaskImport project={project} tasks={tasks} options={options} onClose={() => setFromFile(false)} onDone={() => { setFromFile(false); reload(); }} />}
       {copying && <TaskCopy project={project} onClose={() => setCopying(false)} onDone={() => { setCopying(false); reload(); }} />}
+      {chosen.length > 0 && (
+        <div className="toolbar pick-bar">
+          <b>已勾選 {chosen.length} 項</b>
+          <button className="btn small" onClick={() => setPicked({})}>取消勾選</button>
+          <span className="spacer" />
+          <button className="btn danger" disabled={busy || unsaved} onClick={removeChosen}>{busy ? "刪除中…" : unsaved ? "等待儲存…" : "刪除 " + chosen.length + " 項"}</button>
+        </div>
+      )}
       <Table rows={rows} onRow={t => setEditing(t)} empty="沒有工作。" columns={[
+        { key: "pick", label: <label className="pick"><input type="checkbox" checked={allPicked} aria-label="全選"
+          ref={el => { if (el) el.indeterminate = chosen.length > 0 && !allPicked; }}
+          onChange={() => setPicked(allPicked ? {} : Object.fromEntries(rows.map(t => [t.id, true])))} /></label>,
+          render: t => <label className="pick" onClick={e => e.stopPropagation()}><input type="checkbox" checked={!!picked[t.id]} onChange={() => toggle(t.id)} aria-label={"勾選 " + t.title} /></label> },
         { key: "light", label: "燈號", render: t => <Badge text={t.light} /> },
         { key: "title", label: "工作", render: t => <><b>{t.title}</b><small className="muted block">{t.code}・{t.category || "未分類"}{t.next_step ? "・下一步：" + t.next_step : ""}</small></> },
         { key: "owner", label: "負責人", render: t => lk.nameOf(t.owner_account) },

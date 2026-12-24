@@ -422,7 +422,7 @@ export function Loading({ error, loading }: { error?: string; loading?: boolean 
 }
 
 // ---------- 資料表 ----------
-export interface Column<T> { key: string; label: string; render?: (row: T) => ReactNode; num?: boolean; hideSm?: boolean }
+export interface Column<T> { key: string; label: ReactNode; render?: (row: T) => ReactNode; num?: boolean; hideSm?: boolean }
 // 列資料一律當 any：後端回傳的欄位依表而異，逐表寫型別的成本大於好處。
 export function Table({ rows, columns, onRow, onRowIntent, empty }: { rows: any[]; columns: Column<any>[]; onRow?: (r: any) => void; onRowIntent?: (r: any) => void; empty?: string }) {
   // 滑鼠停在某列一下（或手指按下）就先開始載入，點下去時資料多半已經在路上
