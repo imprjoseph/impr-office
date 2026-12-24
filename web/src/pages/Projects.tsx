@@ -99,6 +99,17 @@ export function ProjectList() {
   const rows = (data || []).filter(p => (stage === "全部" || (stage === "進行中" ? !closed.includes(p.stage) : closed.includes(p.stage))) &&
     (!year || yearOf(p) === year) && (!ptype || (p.project_type || "其他") === ptype) &&
     (!q || (p.name + p.code + (p.client_name || "")).toLowerCase().includes(q.toLowerCase())));
+  // 排序記在這台設備上；沒填活動日期的一律排最後，日期相同再依編號
+  const [sort, setSort] = useState(() => localStorage.getItem("impr_project_sort") || "date-desc");
+  const pickSort = (v: string) => { setSort(v); localStorage.setItem("impr_project_sort", v); };
+  const byCode = (a: any, b: any) => String(a.code || "").localeCompare(String(b.code || ""), "en", { numeric: true });
+  const sorted = [...rows].sort((a, b) => {
+    const dir = sort.endsWith("asc") ? 1 : -1;
+    if (sort.startsWith("code")) return dir * byCode(a, b);
+    const x = a.start_date || "", y = b.start_date || "";
+    if (!x !== !y) return x ? -1 : 1;
+    return dir * (x.localeCompare(y) || byCode(a, b));
+  });
   const create = async (values: any) => {
     if (source === "copy" && !copyFrom) { alert("請選擇要複製的專案"); return; }
     if (source === "file" && !imported.length) { alert("請先選擇要匯入的 Excel 檔"); return; }
@@ -129,11 +140,17 @@ export function ProjectList() {
           <option value="">全部類型</option>
           {(ptype && !types.includes(ptype) ? [ptype, ...types] : types).map(t => <option key={t} value={t}>{t}</option>)}
         </select>
+        {view === "list" && <select className="btn" value={sort} onChange={e => pickSort(e.target.value)} aria-label="排序">
+          <option value="date-desc">日期：新到舊</option>
+          <option value="date-asc">日期：舊到新</option>
+          <option value="code-desc">編號：大到小</option>
+          <option value="code-asc">編號：小到大</option>
+        </select>}
         <input type="search" placeholder="搜尋名稱、編號、客戶" value={q} onChange={e => setQ(e.target.value)} aria-label="搜尋專案" />
       </div>
       <Loading error={error} loading={loading && !data} />
       {data && view === "calendar" && <ProjectCalendar list={list} rows={rows} onAdd={date => openCreate({ start_date: date })} />}
-      {data && view === "list" && <Table rows={rows} onRow={p => { location.hash = "#/projects/" + p.id; }} onRowIntent={p => preload("project.get", { id: p.id })} columns={[
+      {data && view === "list" && <Table rows={sorted} onRow={p => { location.hash = "#/projects/" + p.id; }} onRowIntent={p => preload("project.get", { id: p.id })} columns={[
         { key: "light", label: "燈號", render: p => p.light ? <Badge text={p.light} /> : "—" },
         { key: "name", label: "專案", render: p => <><b>{p.name}</b><small className="muted block">{p.code}・{p.project_type || "其他"}・{p.client_name || "—"}</small></> },
         { key: "start_date", label: "活動日", render: p => shortDate(p.start_date) },
