@@ -78,7 +78,7 @@ const TABLES = {
     'title!, agency!, tender_no, source_url, budget_amount:num, announce_date:date, deadline_date:date, ' +
     'opening_date:date, owner_account, status!, decision_note, bid_bond:num, documents, bid_amount:num, ' +
     'award_amount:num, competitors, result_note, project_id') },
-  // code 沿用活動總表的 EVT-年度-流水號，同仁已經習慣用它溝通。
+  // code 是公司案號（民國年＋月＋流水號，如 11601008）；舊資料有 EVT-年度-流水號。
   projects: { prefix: 'prj', cache: true, columns: cols_(
     'code!, name!, client_id, client_name, project_type, venue, start_date:date, end_date:date, ' +
     'pm_account, stage!, tender_id, contract_amount:num, margin_threshold:num, margin_alert:bool, ' +

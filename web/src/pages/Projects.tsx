@@ -32,7 +32,7 @@ function useClientContacts(initialClientId?: string | null) {
 function projectFields(contacts: any[], code?: "new" | "edit"): Field[] {
   return [
   ...(code ? [{ name: "code", label: "案件編號（專案代碼）", required: code === "edit",
-    hint: code === "new" ? "空白會自動編號，例如 EVT-2027-001" : "可以改成客戶或公司的編號，不能和其他專案重複" } as Field] : []),
+    hint: code === "new" ? "空白會自動編號：民國年＋月＋流水號，例如 11601008" : "可以改成客戶或公司的編號，不能和其他專案重複" } as Field] : []),
   { name: "name", label: "專案名稱", required: true, full: true },
   { name: "client_id", label: "客戶", type: "client", hint: "清單裡沒有的客戶，請先到「資源 → 客戶」新增" },
   { name: "client_contact", label: "客戶窗口", type: "combo", options: contacts.map(c => [c.name, [c.title, c.info].filter(Boolean).join("・")] as [string, string]),

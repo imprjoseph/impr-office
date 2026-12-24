@@ -1,6 +1,6 @@
 /**
  * 專案與工作追蹤：沿用「活動進度自動追蹤系統」的做法——
- * 一場活動一個專案（EVT-年度-流水號）、底下一串工作；每天只更新狀態、最新進度、下一步、卡關原因，
+ * 一場活動一個專案（案號：民國年＋月＋流水號）、底下一串工作；每天只更新狀態、最新進度、下一步、卡關原因，
  * 燈號與統計由系統算，不靠人填。
  */
 
@@ -93,7 +93,7 @@ const ProjectService = {
       // 案件編號可以自己填；空白就自動編
       record.code = String(record.code || '').trim()
         ? checkProjectCode_(record.code, null, projects)
-        : nextProjectCode_(projects.map(p => p.code), record.start_date || todayIso_());
+        : nextProjectCode_(projects.map(p => p.code), record.start_date, todayIso_());
       const project = repo_('projects').insert(record, ctx.account);
       let tasks = [];
       if (options.applyTemplate && project.start_date) {
@@ -561,15 +561,20 @@ function assertTaskValues_(t) {
   if (t.priority && TASK_PRIORITIES.indexOf(t.priority) === -1) throw new AppError(ERROR_CODES.VALIDATION, '未知的重要性：' + t.priority);
 }
 
-/** EVT-年度-三碼流水號，接在該年度最大號之後；年度取活動日期，沒有就取今天。 */
-function nextProjectCode_(codes, date) {
-  const prefix = 'EVT-' + String(date).slice(0, 4) + '-';
+/**
+ * 自動案號：民國年 3 碼＋月 2 碼＋流水號 3 碼（11601008 = 116 年 1 月第 8 案），接在該月最大號之後。
+ * 年月看建案當天；活動在之後的年度就編在活動那年的 1 月（例如 115 年 12 月先開 116 年的案子 → 11601…），和公司案號的編法一致。
+ * 11601007-1 這種分場的編號也算用掉 007；已刪除的專案編號不重複使用。
+ */
+function nextProjectCode_(codes, startDate, today) {
+  const year = Number(String(today).slice(0, 4));
+  const eventYear = Number(String(startDate || '').slice(0, 4)) || year;
+  const prefix = eventYear > year ? (eventYear - 1911) + '01' : (year - 1911) + String(today).slice(5, 7);
   const max = codes.reduce((m, c) => {
-    const s = String(c || '');
-    if (s.indexOf(prefix) !== 0) return m;
-    const n = parseInt(s.slice(prefix.length), 10);
-    return isNaN(n) ? m : Math.max(m, n);
+    const hit = String(c || '').match(/^(\d{5})(\d{3})(?!\d)/);
+    return hit && hit[1] === prefix ? Math.max(m, Number(hit[2])) : m;
   }, 0);
+  if (max >= 999) throw new AppError(ERROR_CODES.VALIDATION, prefix + ' 的流水號用完了，請自己填案件編號');
   return prefix + String(max + 1).padStart(3, '0');
 }
 

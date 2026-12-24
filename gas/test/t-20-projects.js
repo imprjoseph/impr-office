@@ -6,14 +6,14 @@ module.exports = (test, { assert }) => {
     call('boss', 'template.create', { record: { category: '視覺設計', title: '主視覺提案', offset_days: -30, priority: '高', sort: 2 } });
   };
 
-  test('[專案] 建立編號接年度流水號、套範本產生工作（截止日 = 活動日 + offset）、同名擋下', ({ call }) => {
+  test('[專案] 建立編號接當月流水號、套範本產生工作（截止日 = 活動日 + offset）、同名擋下', ({ call }) => {
     seedTemplates(call);
     const r = call('hazel', 'project.create', { record: { name: '2027 醫學年會', start_date: '2027-03-10', end_date: '2027-03-11' }, applyTemplate: true });
-    assert.strictEqual(r.project.code, 'EVT-2027-001');
+    assert.match(r.project.code, /^1\d{4}001$/);
     assert.strictEqual(r.project.pm_account, 'hazel');
     assert.deepStrictEqual(r.tasks.map(t => [t.code, t.due_date, t.owner_account]),
       [['T-001', '2027-01-09', 'hazel'], ['T-002', '2027-02-08', 'hazel']]);
-    assert.strictEqual(call('amy', 'project.create', { record: { name: '別的', start_date: '2027-05-01', end_date: '2027-05-01' } }).project.code, 'EVT-2027-002');
+    assert.strictEqual(call('amy', 'project.create', { record: { name: '別的', start_date: '2027-05-01', end_date: '2027-05-01' } }).project.code, r.project.code.slice(0, 5) + '002');
     assert.throws(() => call('amy', 'project.create', { record: { name: '2027醫學年會' } }), e => /同名/.test(e.message));
     assert.throws(() => call('amy', 'project.create', { record: { name: 'x', start_date: '2027-05-02', end_date: '2027-05-01' } }), e => /結束日/.test(e.message));
   });
@@ -381,17 +381,15 @@ module.exports = (test, { assert }) => {
   test('[專案] 案件編號可以自己填、可以改；不能重複或空白，只有主管、管理者、PM 能改', ({ call, app }) => {
     const mk = rec => call('hazel', 'project.create', { record: Object.assign({ start_date: '2027-05-01' }, rec) }).project;
     const a = mk({ name: '甲案' }), b = mk({ name: '乙案', code: ' 衛福-115-07 ' });
-    assert.match(a.code, /^EVT-2027-\d{3}$/);
+    assert.match(a.code, /^1\d{7}$/);
     assert.strictEqual(b.code, '衛福-115-07');
     assert.throws(() => mk({ name: '丙案', code: '衛福-115-07' }), /已經給「乙案」/);
     const set = (who, p, code) => call(who, 'project.update', { id: p.id, expectedUpdatedAt: call('hazel', 'project.get', { id: p.id }).project.updated_at, patch: { code } });
     assert.throws(() => set('hazel', a, '衛福-115-07'), /已經給「乙案」/);
     assert.throws(() => set('hazel', a, '  '), /不能空白/);
     assert.throws(() => set('amy', a, 'X-1'), /PM 可以改案件編號/);
-    assert.strictEqual(set('hazel', a, 'EVT-2027-1200').code, 'EVT-2027-1200');
-    assert.strictEqual(set('mgr', a, 'evt-2027-1200').code, 'evt-2027-1200');
-    set('mgr', a, 'EVT-2027-1200');
-    assert.strictEqual(mk({ name: '丁案' }).code, 'EVT-2027-1201');
+    assert.strictEqual(set('hazel', a, 'Ab-1200').code, 'Ab-1200');
+    assert.strictEqual(set('mgr', a, 'ab-1200').code, 'ab-1200');
     assert.ok(app.repo_('audit_log').findAll().some(x => x.action === 'project.changeCode' && x.entity_id === a.id));
   });
   test('[專案] 貼上清單批次建立：依清單編號、同名不同號可並存、已有的只改編號；錯一列整批不寫', ({ call }) => {
@@ -410,5 +408,16 @@ module.exports = (test, { assert }) => {
     assert.deepStrictEqual([by('11501006').id, by('11501006').name, by('11501006').pm_account], [old.id, '6G 研討會', 'hazel']);
     assert.deepStrictEqual([by('11501001').stage, by('11601006').stage, by('11601006').pm_account], ['已結案', '規劃中', null]);
     assert.throws(() => call('mgr', 'project.importMany', { rows: [{ code: '11601006', name: '又一次' }] }), /已經給/);
+  });
+  test('[專案] 自動案號：民國年＋月＋流水號；明年的活動編在明年 1 月；分場編號與舊編號不影響', ({ app }) => {
+    const next = app.nextProjectCode_;
+    assert.strictEqual(next([], null, '2026-12-24'), '11512001');
+    assert.strictEqual(next(['11512001', '11511009'], '2026-12-30', '2026-12-24'), '11512002');
+    const have = ['11601006', '11601007-1', '11601007-2', '11602015', 'EVT-2027-050', '1160109999'];
+    assert.strictEqual(next(have, '2027-03-07', '2026-12-24'), '11601008');
+    assert.strictEqual(next(have, '2027-03-07', '2027-01-05'), '11601008');
+    assert.strictEqual(next(have, '2027-08-01', '2027-02-10'), '11602016');
+    assert.strictEqual(next([], '2026-11-01', '2027-02-10'), '11602001');
+    assert.throws(() => next(['11512999'], null, '2026-12-24'), /用完/);
   });
 };
