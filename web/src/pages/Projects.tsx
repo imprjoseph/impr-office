@@ -86,7 +86,11 @@ export function ProjectList() {
   const [ptype, setPtype] = useState(() => localStorage.getItem("impr_project_type") || "");
   const pickYear = (v: string) => { setYear(v); localStorage.setItem("impr_project_year", v); };
   const pickType = (v: string) => { setPtype(v); localStorage.setItem("impr_project_type", v); };
-  const yearOf = (p: any) => String(p.start_date || p.created_at || "").slice(0, 4);
+  // 案號開頭是民國年（11501002 → 115 → 2026）；其他編號（EVT-…）看活動日期，沒有就看建立日
+  const yearOf = (p: any) => {
+    const roc = String(p.code || "").match(/^(1\d{2})(?:\d{5}(?!\d)|[-_])/);
+    return roc ? String(Number(roc[1]) + 1911) : String(p.start_date || p.created_at || "").slice(0, 4);
+  };
   const years = [...new Set((data || []).map(yearOf).filter(Boolean))].sort().reverse();
   const allTypes = useLoad<string[]>("project.types");
   const types = [...new Set([...(allTypes.data || []), ...(data || []).map(p => p.project_type || "其他")])];
