@@ -3,6 +3,7 @@ import { call } from "../api";
 import { Badge, Loading, Modal, Page, SavingBadge, Table, Tabs, loadThen, money, preload, shortDate, todayIso, useListSave, useLoad, useLookups } from "../ui";
 import { EXPENSE_LABEL } from "./Dashboard";
 import { downloadXlsx, XCell } from "../xlsx";
+import { printClaims, PrintClaim } from "../expensePrint";
 
 /** 明細列。alloc：這一列分攤到哪些專案（只有一個專案時也存成一筆分攤）。 */
 interface Alloc { project_id: string | null; budget_line_id?: string | null; amount: number | null }
@@ -109,6 +110,7 @@ export default function Expenses() {
   const [draft, setDraft] = useState<any>(null);
   const [viewing, setViewing] = useState<any | null>(null);
   const [paying, setPaying] = useState<any | null>(null);
+  const [submitted, setSubmitted] = useState<any | null>(null); // 剛送出的那筆，問要不要列印
   // 主管、會計的分頁先抓好，切過去就有
   useEffect(() => { tabs.filter(t => t[0] === "approve" || t[0] === "pay").forEach(t => preload("expense.list", { scope: t[0] })); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -127,7 +129,8 @@ export default function Expenses() {
     if (needNote) { note = prompt(needNote); if (note === null) return; }
     if (action === "reject" && !note!.trim()) { alert("退回請寫原因，申請人才知道要改什麼"); return; }
     setViewing(null);
-    ls.save(e, { status: NEXT[action] }, () => call("expense." + action, { id: e.id, expectedUpdatedAt: e.updated_at, note }), { ok });
+    ls.save(e, { status: NEXT[action] }, () => call("expense." + action, { id: e.id, expectedUpdatedAt: e.updated_at, note }),
+      { ok, onSaved: action === "submit" ? rec => setSubmitted(rec || { ...e, status: "submitted" }) : undefined });
   };
   // 記一筆付款：付完全部才是已付款，沒付完留在待付款
   const pay = (e: any, p: Payment) => {
@@ -155,6 +158,20 @@ export default function Expenses() {
   const shown = inRange.filter(e => !e.parent_id || !ids.has(e.parent_id)).flatMap(e => [e, ...inRange.filter(c => c.parent_id === e.id).reverse()]);
   const unpaid = shown.reduce((s, e) => s + unpaidOf(e), 0);
   const total = shown.reduce((s, e) => s + (Number(e.amount) || 0), 0);
+  // 列印清單：一項一列，分攤到多個專案的每個專案各一列
+  const forPrint = (e: any): PrintClaim => ({
+    description: e.description || "", claimant: lk.nameOf(e.claimant_account), status: statusLabel(e), claimDate: claimDateOf(e), receiptDate: String(e.receipt_date || "").slice(0, 10),
+    supplier: lk.suppliers.find(x => x.id === e.supplier_id)?.name || e.payee_name || "",
+    approver: ["approved", "paid"].includes(e.status) && e.approver_account ? lk.nameOf(e.approver_account) : "", draft: ["draft", "rejected"].includes(e.status),
+    lines: itemsOf(e).flatMap(r => {
+      const allocs = allocsOf(r), base = { date: claimDateOf(e), item: r.item, note: r.note };
+      return allocs.length ? allocs.map(a => ({ ...base, project: lk.projectName(a.project_id), amount: Number(a.amount) || 0 })) : [{ ...base, project: "不掛專案", amount: rowTotal(r) }];
+    }),
+  });
+  // 整份清單只印已送出的，草稿和退回的不算完成
+  const printable = shown.filter(e => !["draft", "rejected"].includes(e.status));
+  const slash = (v: string) => v.replace(/-/g, "/");
+  const printList = () => printClaims(printable.map(forPrint), (tabs.find(t => t[0] === scope)?.[1] || "") + (from || to ? "　" + slash(from) + "～" + slash(to) : ""));
   const exportXlsx = () => {
     const d = (v: any): XCell => (v ? { date: String(v).slice(0, 10) } : null);
     const supplierName = (e: any) => lk.suppliers.find(x => x.id === e.supplier_id)?.name || e.payee_name || "";
@@ -187,6 +204,7 @@ export default function Expenses() {
   return (
     <Page title="請款與報帳" sub="逐列填明細（專案、項目、數量、單價、支付方式、憑證），一列可分攤到多個專案。申請人送出 → 直屬主管核准 → 會計付款；核准後依分攤金額計入各專案成本。"
       actions={<>
+        <button className="btn" disabled={!printable.length} onClick={printList} title="列印目前清單（含日期篩選），草稿和退回的不印">列印清單</button>
         <button className="btn" disabled={!shown.length} onClick={exportXlsx} title="匯出目前清單（含篩選）的明細與總表">匯出 Excel</button>
         <button className="btn primary" onClick={() => setEditing(null)}>＋ 新增請款</button>
       </>}>
@@ -232,6 +250,7 @@ export default function Expenses() {
           <PaymentsView e={viewing} />
           {viewing.group && <GroupView group={viewing.group} currentId={viewing.id} />}
           <div className="modal-foot">
+            <button className="btn" onClick={() => printClaims([forPrint(viewing)])}>列印</button>
             {viewing.claimant_account === lk.me.account && ["draft", "rejected"].includes(viewing.status) && <>
               <button className="btn danger-link" onClick={() => {
                 const before = viewing;
@@ -248,6 +267,16 @@ export default function Expenses() {
             </>}
             {scope === "pay" && viewing.status === "approved" && <button className="btn primary" onClick={() => { setViewing(null); setPaying(viewing); }}>登記付款</button>}
             {lk.can("admin", "accountant") && paymentsOf(viewing).length > 0 && ["approved", "paid"].includes(viewing.status) && <button className="btn" onClick={() => undoPay(viewing)}>撤銷最後一筆付款</button>}
+          </div>
+        </Modal>
+      )}
+      {submitted && (
+        <Modal title="請款已送出" onClose={() => setSubmitted(null)}>
+          <p>「{submitted.description}」{money(submitted.amount)} 元，等待主管核准。</p>
+          <p className="muted">需要紙本的話，可以現在列印請款清單（日期、案名、項目、金額）；之後打開這筆請款也能印。</p>
+          <div className="modal-foot">
+            <button className="btn" onClick={() => setSubmitted(null)}>不用列印</button>
+            <button className="btn primary" onClick={() => { if (printClaims([forPrint(submitted)])) setSubmitted(null); }}>列印清單</button>
           </div>
         </Modal>
       )}

@@ -6,6 +6,7 @@ import { MeetingList } from "./Meetings";
 import { TaskRow, tasksFromGrid } from "../taskImport";
 import { quoteTemplate, taskTemplate } from "../importTemplates";
 import { SheetFile } from "../SheetFile";
+import { openPrint } from "../print";
 import { PROJECT_TYPES } from "../constants";
 import { quoteAmount, quoteFromGrid } from "../quoteImport";
 import { Grid } from "../xlsx";
@@ -27,8 +28,10 @@ function useClientContacts(initialClientId?: string | null) {
   return { contacts, setClientId };
 }
 
-function projectFields(contacts: any[]): Field[] {
+function projectFields(contacts: any[], code?: "new" | "edit"): Field[] {
   return [
+  ...(code ? [{ name: "code", label: "案件編號（專案代碼）", required: code === "edit",
+    hint: code === "new" ? "空白會自動編號，例如 EVT-2027-001" : "可以改成客戶或公司的編號，不能和其他專案重複" } as Field] : []),
   { name: "name", label: "專案名稱", required: true, full: true },
   { name: "client_id", label: "客戶", type: "client", hint: "清單裡沒有的客戶，請先到「資源 → 客戶」新增" },
   { name: "client_contact", label: "客戶窗口", type: "combo", options: contacts.map(c => [c.name, [c.title, c.info].filter(Boolean).join("・")] as [string, string]),
@@ -134,7 +137,7 @@ export function ProjectList() {
       ]} empty="沒有符合的專案。" />}
       {creating && (
         <Modal title={"新增專案" + (creating.start_date ? "（" + creating.start_date + "）" : "")} onClose={() => setCreating(null)}>
-          <RecordForm fields={projectFields(newContacts.contacts).concat(lk.can("admin", "manager", "accountant") ? FINANCE_FIELDS : [])} initial={undefined} seed={creating}
+          <RecordForm fields={projectFields(newContacts.contacts, "new").concat(lk.can("admin", "manager", "accountant") ? FINANCE_FIELDS : [])} initial={undefined} seed={creating}
             onSubmit={create} onCancel={() => setCreating(null)} busy={busy} submitLabel="建立"
             onValuesChange={(name, v) => { if (name === "project_type") setNewType(v || ""); if (name === "start_date") setNewStart(v || ""); if (name === "client_id") newContacts.setClientId(v || null); }}
             extra={<>
@@ -258,8 +261,11 @@ export function ProjectDetail({ id, start }: { id: string; start?: string }) {
 }
 
 function ProjectEditForm({ project, finance, onSubmit, onCancel, busy, extra }: { project: any; finance: boolean; onSubmit: (v: any) => void; onCancel: () => void; busy: boolean; extra?: any }) {
+  const lk = useLookups();
   const cc = useClientContacts(project.client_id);
-  return <RecordForm fields={projectFields(cc.contacts).concat(finance ? FINANCE_FIELDS : [])} initial={project} onSubmit={onSubmit} onCancel={onCancel} busy={busy}
+  // 案件編號只有主管、管理者、這個專案的 PM 能改（後端也會擋）
+  const canCode = lk.can("admin", "manager") || project.pm_account === lk.me.account;
+  return <RecordForm fields={projectFields(cc.contacts, canCode ? "edit" : undefined).concat(finance ? FINANCE_FIELDS : [])} initial={project} onSubmit={onSubmit} onCancel={onCancel} busy={busy}
     onValuesChange={(name, v) => { if (name === "client_id") cc.setClientId(v || null); }} extra={extra} />;
 }
 
@@ -919,10 +925,8 @@ function printQuote(project: any, data: any, lk: any) {
   <p>報價金額：新台幣 <b>${n(finalTotal)}</b> 元</p>
   ${q.terms ? `<div class="terms">${esc(q.terms)}</div>` : ""}
   <div class="sign"><span>報價單位：imPR 新動力公關</span><span>客戶確認簽章：＿＿＿＿＿＿＿＿＿＿</span></div>
-  <script>window.onload=()=>setTimeout(()=>window.print(),300)</script></body></html>`;
-  const w = window.open("", "_blank");
-  if (!w) { alert("瀏覽器擋住了新視窗，請允許彈出視窗後再按一次。"); return; }
-  w.document.open(); w.document.write(html); w.document.close();
+  </body></html>`;
+  openPrint(html);
 }
 
 function Close({ project, bookings, reload }: { project: any; bookings: any[]; reload: () => void }) {

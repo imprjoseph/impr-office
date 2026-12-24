@@ -1,3 +1,4 @@
+import { openPrint } from "./print";
 import qrcode from "qrcode-generator";
 import { PROJECT_TYPES } from "./constants";
 import { cautionGroups } from "./surveyCautions";
@@ -232,11 +233,8 @@ export function printSurvey(project: any, survey: any, nameOf: (a?: string) => s
   <p><b>主要風險</b></p><div class="blank">${esc(survey.risks)}</div>
   <p><b>下一步（負責人／期限）</b></p><div class="blank">${esc(survey.next_steps)}</div>
   <div class="sign"><span>場勘人員簽名：＿＿＿＿＿＿＿＿</span><span>PM 確認：＿＿＿＿＿＿＿＿</span><span>列印日期：${esc(today)}</span></div>
-  <script>window.onload=()=>setTimeout(()=>window.print(),300)</script></body></html>`;
-  const w = window.open("", "_blank");
-  if (!w) { alert("瀏覽器擋住了新視窗，請允許彈出視窗後再按一次。"); return false; }
-  w.document.open(); w.document.write(html); w.document.close();
-  return true;
+  </body></html>`;
+  return openPrint(html);
 }
 
 /** 需求書在瀏覽器先處理：PDF 轉 base64 交給後端；Word（.docx）、文字檔直接取出文字。 */

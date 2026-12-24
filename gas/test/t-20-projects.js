@@ -378,4 +378,20 @@ module.exports = (test, { assert }) => {
     ['hazel', 'amy', 'pt1'].forEach(who => assert.throws(() => call(who, 'task.deleteMany', { project_id: p.id, items: [item(d)] }), /權限/));
     assert.deepStrictEqual(call('boss', 'task.deleteMany', { project_id: p.id, items: [item(d)] }).removed, [d.id]);
   });
+  test('[專案] 案件編號可以自己填、可以改；不能重複或空白，只有主管、管理者、PM 能改', ({ call, app }) => {
+    const mk = rec => call('hazel', 'project.create', { record: Object.assign({ start_date: '2027-05-01' }, rec) }).project;
+    const a = mk({ name: '甲案' }), b = mk({ name: '乙案', code: ' 衛福-115-07 ' });
+    assert.match(a.code, /^EVT-2027-\d{3}$/);
+    assert.strictEqual(b.code, '衛福-115-07');
+    assert.throws(() => mk({ name: '丙案', code: '衛福-115-07' }), /已經給「乙案」/);
+    const set = (who, p, code) => call(who, 'project.update', { id: p.id, expectedUpdatedAt: call('hazel', 'project.get', { id: p.id }).project.updated_at, patch: { code } });
+    assert.throws(() => set('hazel', a, '衛福-115-07'), /已經給「乙案」/);
+    assert.throws(() => set('hazel', a, '  '), /不能空白/);
+    assert.throws(() => set('amy', a, 'X-1'), /PM 可以改案件編號/);
+    assert.strictEqual(set('hazel', a, 'EVT-2027-1200').code, 'EVT-2027-1200');
+    assert.strictEqual(set('mgr', a, 'evt-2027-1200').code, 'evt-2027-1200');
+    set('mgr', a, 'EVT-2027-1200');
+    assert.strictEqual(mk({ name: '丁案' }).code, 'EVT-2027-1201');
+    assert.ok(app.repo_('audit_log').findAll().some(x => x.action === 'project.changeCode' && x.entity_id === a.id));
+  });
 };

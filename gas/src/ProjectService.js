@@ -15,7 +15,7 @@ const TASK_CATEGORIES = ['合約行政', '整體時程', '視覺設計', '網站
   '舞台硬體', '輸出物', '文稿流程', '司儀口譯', '媒體社群', '攝影錄影', '人力分工', '保險安全', '彩排進場', '活動當日',
   '撤場場復', '驗收結案', '招商贊助'];
 
-const PROJECT_FIELDS_ = ['name', 'client_id', 'client_name', 'project_type', 'venue', 'start_date', 'end_date',
+const PROJECT_FIELDS_ = ['code', 'name', 'client_id', 'client_name', 'project_type', 'venue', 'start_date', 'end_date',
   'pm_account', 'contract_amount', 'margin_threshold', 'drive_folder_url', 'success_notes', 'improve_notes',
   'client_contact', 'client_contact_title', 'client_contact_info', 'invoice_date', 'received_date'];
 // 合約金額、毛利門檻是財務欄位；彙總欄位（quote_total…margin_rate）只能由預算重算寫入。
@@ -90,7 +90,10 @@ const ProjectService = {
       const dupe = projects.find(p => !p.is_deleted && normName_(p.name) === normName_(record.name));
       if (dupe) throw new AppError(ERROR_CODES.VALIDATION, '已經有同名的專案「' + dupe.name + '」（' + dupe.code + '）');
       if (options.copyFrom && !repo_('projects').findById(options.copyFrom)) throw new AppError(ERROR_CODES.NOT_FOUND, '找不到要複製的專案');
-      record.code = nextProjectCode_(projects.map(p => p.code), record.start_date || todayIso_());
+      // 案件編號可以自己填；空白就自動編
+      record.code = String(record.code || '').trim()
+        ? checkProjectCode_(record.code, null, projects)
+        : nextProjectCode_(projects.map(p => p.code), record.start_date || todayIso_());
       const project = repo_('projects').insert(record, ctx.account);
       let tasks = [];
       if (options.applyTemplate && project.start_date) {
@@ -151,6 +154,13 @@ const ProjectService = {
       if ('client_id' in patch) patch = syncClientName_(Object.assign({}, patch));
       if ('client_contact' in patch) patch = fillClientContact_(Object.assign({}, patch), snapshot.record);
       if ('pm_account' in patch) assertPmNotAdmin_(patch.pm_account);
+      const oldCode = snapshot.record.code;
+      if ('code' in patch) {
+        patch = Object.assign({}, patch, { code: checkProjectCode_(patch.code, id, repo.findAll()) });
+        if (patch.code !== oldCode && !hasRole_(ctx, [ROLES.ADMIN, ROLES.MANAGER]) && snapshot.record.pm_account !== ctx.account) {
+          throw new AppError(ERROR_CODES.FORBIDDEN, '只有管理者、主管或這個專案的 PM 可以改案件編號');
+        }
+      }
       const finance = PROJECT_FINANCE_FIELDS_.filter(f => f in patch);
       if (finance.length && !this.canSeeFinance(ctx, snapshot.record)) {
         throw new AppError(ERROR_CODES.FORBIDDEN, '只有專案 PM 或財務角色可以修改：' + finance.join('、'));
@@ -158,6 +168,7 @@ const ProjectService = {
       const merged = Object.assign({}, snapshot.record, patch);
       if (merged.start_date && merged.end_date) assertDateRange_(merged.start_date, merged.end_date);
       const saved = repo.writeSnapshot(snapshot, patch, ctx.account);
+      if ('code' in patch && patch.code !== oldCode) audit_(ctx, 'project.changeCode', 'projects', id, { from: oldCode, to: patch.code });
       if ('start_date' in patch || 'end_date' in patch) ContractService.shiftForProject(snapshot.record, merged, ctx.account);
       if ('margin_threshold' in patch && typeof BudgetService !== 'undefined') BudgetService.recalc(id, ctx.account);
       return this.present(ctx, repo_('projects').findById(id) || saved);
@@ -525,7 +536,17 @@ function nextProjectCode_(codes, date) {
     const n = parseInt(s.slice(prefix.length), 10);
     return isNaN(n) ? m : Math.max(m, n);
   }, 0);
-  return prefix + ('00' + (max + 1)).slice(-3);
+  return prefix + String(max + 1).padStart(3, '0');
+}
+
+/** 自己填的案件編號：去頭尾空白、不能空白、不能和其他專案重複（不分大小寫、全半形空白）。回傳整理好的編號。 */
+function checkProjectCode_(code, selfId, projects) {
+  const c = String(code || '').trim();
+  if (!c) throw new AppError(ERROR_CODES.VALIDATION, '案件編號不能空白');
+  if (c.length > 40 || /[\r\n\t]/.test(c)) throw new AppError(ERROR_CODES.VALIDATION, '案件編號最多 40 個字，不能換行');
+  const dupe = projects.find(p => p.id !== selfId && !p.is_deleted && normName_(p.code) === normName_(c));
+  if (dupe) throw new AppError(ERROR_CODES.VALIDATION, '案件編號「' + c + '」已經給「' + dupe.name + '」用了');
+  return c;
 }
 
 function maxTaskNumber_(codes) {
