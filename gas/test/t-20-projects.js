@@ -54,6 +54,44 @@ module.exports = (test, { assert }) => {
     assert.throws(() => call('amy', 'project.update', { id: project.id, expectedUpdatedAt: project.updated_at, patch: { contract_amount: 1 } }), e => e.code === 'FORBIDDEN_ERROR');
   });
 
+  test('[結案] 歸檔逐項確認才能送出；主管確認才算已結案；退回、撤回、重新開啟；評分確認時才寫入', ({ app, call }) => {
+    call('boss', 'people.sync');
+    const sup = call('hazel', 'supplier.create', { record: { name: '音響行' } });
+    const { project } = call('hazel', 'project.create', { record: { name: '結案測試' } });
+    const cur = () => call('hazel', 'project.get', { id: project.id }).project;
+    const items = call('hazel', 'project.get', { id: project.id }).archiveItems;
+    const checks = {};
+    items.forEach(x => { checks[x] = 'done'; });
+    const close = (who, over) => call(who, 'project.close', Object.assign({ id: project.id, expectedUpdatedAt: cur().updated_at, checks, archive_location: 'https://drive.google.com/x',
+      ratings: [{ supplier_id: sup.id, score: 4 }], notes: { success_notes: '順利' } }, over));
+    const review = (who, approve, note) => call(who, 'project.closeReview', { id: project.id, expectedUpdatedAt: cur().updated_at, approve, note });
+    const stage = (who, st) => call(who, 'project.setStage', { id: project.id, expectedUpdatedAt: cur().updated_at, stage: st });
+    const rating = () => call('hazel', 'supplier.list').find(x => x.id === sup.id).rating_count || 0;
+    ['hazel', 'mgr'].forEach(who => assert.throws(() => stage(who, '已結案'), e => /結案/.test(e.message)));
+    assert.throws(() => close('hazel', { checks: Object.assign({}, checks, { [items[2]]: '' }) }), e => e.message.includes(items[2]));
+    assert.throws(() => close('hazel', { checks: undefined }), e => /還沒確認歸檔/.test(e.message));
+    assert.throws(() => close('hazel', { archive_location: ' ' }), e => /歸檔位置/.test(e.message));
+    assert.throws(() => review('mgr', true), e => /沒有待確認/.test(e.message));
+    const sent = close('hazel');
+    assert.deepStrictEqual([sent.stage, sent.close_status, sent.close_submitted_by, rating()], ['結案中', '待主管確認', 'hazel', 0]);
+    assert.throws(() => close('hazel'), e => /已經送出/.test(e.message));
+    ['hazel', 'amy', 'acc'].forEach(who => assert.throws(() => review(who, true), e => e.code === 'FORBIDDEN_ERROR'));
+    assert.deepStrictEqual(call('mgr', 'dashboard.me').closings.map(c => c.id), [project.id]);
+    assert.deepStrictEqual(call('hazel', 'dashboard.me').closings, []);
+    assert.throws(() => review('mgr', false, ''), e => /原因/.test(e.message));
+    assert.strictEqual(review('mgr', false, '缺照片').stage, '結案中');
+    assert.deepStrictEqual(call('hazel', 'dashboard.me').closings.map(c => c.note), ['缺照片']);
+    close('hazel');
+    assert.strictEqual(stage('hazel', '活動完成').close_status, null);
+    close('hazel', { checks: Object.assign({}, checks, { [items[0]]: 'na' }) });
+    const ok = review('mgr', true);
+    assert.deepStrictEqual([ok.stage, ok.close_status, ok.close_reviewed_by, rating()], ['已結案', '已確認', 'mgr', 1]);
+    assert.throws(() => stage('hazel', '執行準備'), e => e.code === 'FORBIDDEN_ERROR');
+    assert.strictEqual(stage('mgr', '結案中').close_status, null);
+    close('hazel'); review('mgr', true);
+    assert.strictEqual(rating(), 1);
+  });
+
   test('[會議] 會議連同待辦建立，待辦成為專案工作並帶 meeting_id；待辦缺標題整筆不寫', ({ app, call }) => {
     const { project } = call('hazel', 'project.create', { record: { name: '記者會' } });
     assert.throws(() => call('hazel', 'meeting.create', { meeting: { project_id: project.id, title: '週會', meeting_date: day(0) }, tasks: [{ title: '' }] }));

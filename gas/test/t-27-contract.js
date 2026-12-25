@@ -59,7 +59,10 @@ module.exports = (test, { assert }) => {
       assert.doesNotMatch(m.body, /還早|沒期限|做好了/);
       assert.strictEqual(app.runDailyReminders().contracts, 0);
     }
-    call('hazel', 'project.setStage', { id: project.id, expectedUpdatedAt: done.updated_at, stage: '已結案' });
+    const checks = {};
+    app.ARCHIVE_ITEMS.forEach(x => { checks[x] = 'done'; });
+    const sent = call('hazel', 'project.close', { id: project.id, expectedUpdatedAt: done.updated_at, checks, archive_location: 'NAS', ratings: [] });
+    call('mgr', 'project.closeReview', { id: project.id, expectedUpdatedAt: sent.updated_at, approve: true });
     assert.deepStrictEqual(titles('hazel'), []);
   });
 

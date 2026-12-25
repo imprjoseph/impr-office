@@ -1,7 +1,7 @@
 import { Badge, Empty, Loading, Page, money, pct, shortDate, useLoad, useLookups } from "../ui";
 
 export default function Dashboard() {
-  const { me } = useLookups();
+  const { me, nameOf } = useLookups();
   const { data, error, loading } = useLoad<any>("dashboard.me");
   return (
     <Page title={"早安，" + me.name} sub={data?.today ? "今天 " + data.today.replace(/-/g, "/") : undefined}>
@@ -50,6 +50,15 @@ export default function Dashboard() {
                 ))}</ul>
               ) : <Empty text="這 7 天內沒有活動。" />}
             </section>
+            {data.closings?.length > 0 && (
+              <section className="card">
+                <h2>結案待處理（{data.closings.length}）</h2>
+                <ul className="list">{data.closings.map((c: any) => (
+                  <li key={c.id}><a href={"#/projects/" + c.id + "/close"}><b>{c.name}</b>
+                    <span className="meta"><span className="red">{c.status}</span>・{c.code}・送出 {nameOf(c.submitted_by)}{c.note ? "・" + c.note : ""}</span></a></li>
+                ))}</ul>
+              </section>
+            )}
             {data.contracts?.length > 0 && (
               <section className="card">
                 <h2>合約要求（一週內到期與逾期 {data.contracts.length} 項）</h2>

@@ -220,7 +220,7 @@ export function ProjectDetail({ id, start }: { id: string; start?: string }) {
   const lk = useLookups();
   const { data, error, loading, reload, setData } = useLoad<any>("project.get", { id });
   const opts = useLoad<any>("project.options");
-  const [tab, setTab] = useState(start === "contract" ? "contract" : "tasks");
+  const [tab, setTab] = useState(start === "contract" || start === "close" ? start : "tasks");
   const [editing, setEditing] = useState(false);
   const [newSurvey, setNewSurvey] = useState(false);
   const { busy, run } = useAction();
@@ -240,6 +240,7 @@ export function ProjectDetail({ id, start }: { id: string; start?: string }) {
   };
   // 階段先換到畫面上，背景寫入；失敗再換回來
   const setStage = async (stage: string) => {
+    if (stage === "已結案") { setTab("close"); return; } // 結案要確認歸檔並經主管確認
     const before = p.stage;
     setData((d: any) => d && { ...d, project: { ...d.project, stage } });
     try {
@@ -278,7 +279,7 @@ export function ProjectDetail({ id, start }: { id: string; start?: string }) {
       {tab === "meetings" && <Meetings project={p} meetings={data.meetings} reload={reload} />}
       {tab === "suppliers" && <Bookings project={p} bookings={data.bookings} reload={reload} />}
       {tab === "budget" && <Budget project={p} reload={reload} />}
-      {tab === "close" && <Close project={p} bookings={data.bookings} reload={reload} />}
+      {tab === "close" && <Close key={p.updated_at} project={p} bookings={data.bookings} items={data.archiveItems || []} reload={reload} />}
       {editing && (
         <Modal title="編輯專案" onClose={() => setEditing(false)}>
           <ProjectEditForm project={p} finance={data.canSeeFinance} onSubmit={saveProject} onCancel={() => setEditing(false)} busy={busy}
@@ -958,21 +959,70 @@ function printQuote(project: any, data: any, lk: any) {
   openPrint(html);
 }
 
-function Close({ project, bookings, reload }: { project: any; bookings: any[]; reload: () => void }) {
+/** 結案：同仁逐項確認檔案已歸檔後送出，主管確認才算已結案。 */
+function Close({ project, bookings, items, reload }: { project: any; bookings: any[]; items: string[]; reload: () => void }) {
   const lk = useLookups();
   const supplierIds = [...new Set(bookings.map(b => b.supplier_id))];
-  const [scores, setScores] = useState<Record<string, number>>({});
+  const [scores, setScores] = useState<Record<string, number>>(() => Object.fromEntries(parseJson<any[]>(project.close_ratings, []).map(r => [r.supplier_id, Number(r.score)])));
+  const [checks, setChecks] = useState<Record<string, string>>(() => parseJson(project.close_checks, {}));
+  const [location, setLocation] = useState<string>(project.archive_location || project.drive_folder_url || "");
   const [notes, setNotes] = useState({ success_notes: project.success_notes || "", improve_notes: project.improve_notes || "" });
   const { busy, run } = useAction();
-  if (project.stage === "已結案") return <p className="muted">這個專案已結案。成功經驗：{project.success_notes || "—"}；待改進：{project.improve_notes || "—"}</p>;
-  const close = async () => {
-    if (!confirm("確定結案？結案後供應商評分會寫入供應商資料。")) return;
+  const base = { id: project.id, expectedUpdatedAt: project.updated_at };
+  const done = (r: any) => { if (r) { reload(); lk.refresh(["projects"]); } };
+
+  if (project.stage === "已結案" || project.close_status === "待主管確認") {
+    const pending = project.stage !== "已結案";
+    const saved: Record<string, string> = parseJson(project.close_checks, {});
+    const ratings: any[] = parseJson(project.close_ratings, []);
+    const review = async (approve: boolean) => {
+      const note = approve ? "" : prompt("退回原因（同仁會看到）：");
+      if (note === null || (!approve && !note.trim())) return;
+      if (approve && !confirm("確認檔案都已歸檔，同意「" + project.name + "」結案？")) return;
+      done(await run(() => call("project.closeReview", { ...base, approve, note }), approve ? "已結案" : "已退回"));
+    };
+    return (
+      <div className="card">
+        <h3>{pending ? "已送出結案，等主管確認" : "這個專案已結案"}</h3>
+        {project.close_submitted_by && <p className="muted">送出：{lk.nameOf(project.close_submitted_by)}
+          {!pending && project.close_reviewed_by && <>・主管確認：{lk.nameOf(project.close_reviewed_by)} {new Date(project.close_reviewed_at).toLocaleDateString("zh-TW")}</>}</p>}
+        {project.archive_location && <p>歸檔位置：{/^https?:\/\//.test(project.archive_location)
+          ? <a href={project.archive_location} target="_blank" rel="noreferrer" style={{ overflowWrap: "anywhere" }}>{project.archive_location}</a> : project.archive_location}</p>}
+        {Object.keys(saved).length > 0 && <ul className="list">{Object.entries(saved).map(([k, v]) => <li key={k}>{v === "done" ? "✅" : "—"} {k}　<span className="muted small">{v === "done" ? "已歸檔" : "本案沒有"}</span></li>)}</ul>}
+        <p>成功經驗：{project.success_notes || "—"}</p>
+        <p>待改進：{project.improve_notes || "—"}</p>
+        {pending && ratings.length > 0 && <p>供應商評分：{ratings.map(r => (lk.suppliers.find(s => s.id === r.supplier_id)?.name || r.supplier_id) + " " + r.score + " 分").join("、")}</p>}
+        {pending && <div className="modal-foot">
+          <button className="btn" disabled={busy} onClick={async () => done(await run(() => call("project.setStage", { ...base, stage: "活動完成" }), "已撤回"))}>撤回</button>
+          {lk.can("admin", "manager") && <>
+            <button className="btn" disabled={busy} onClick={() => review(false)}>退回補件</button>
+            <button className="btn primary" disabled={busy} onClick={() => review(true)}>確認結案</button>
+          </>}
+        </div>}
+      </div>
+    );
+  }
+
+  const left = items.filter(x => !checks[x]);
+  const submit = async () => {
     const ratings = Object.entries(scores).filter(([, s]) => s > 0).map(([supplier_id, score]) => ({ supplier_id, score }));
-    const r = await run(() => call("project.close", { id: project.id, expectedUpdatedAt: project.updated_at, ratings, notes }), "已結案");
-    if (r) reload();
+    done(await run(() => call("project.close", { ...base, checks, archive_location: location, ratings, notes }), "已送出，等主管確認"));
   };
   return (
     <div className="card">
+      {project.close_status === "退回補件" && <p className="error">主管退回：{project.close_review_note}</p>}
+      <h3>檔案歸檔確認</h3>
+      <p className="muted small">每一項都要確認；送出後由主管確認，才算結案。</p>
+      {items.map(x => (
+        <div className="archive-row" key={x} role="radiogroup" aria-label={x}>
+          <span>{x}</span>
+          {[["done", "已歸檔"], ["na", "本案沒有"]].map(([v, label]) => (
+            <label key={v}><input type="radio" name={"archive-" + x} checked={checks[x] === v} onChange={() => setChecks({ ...checks, [x]: v })} /> {label}</label>
+          ))}
+        </div>
+      ))}
+      <label className="field full" style={{ margin: "12px 0" }}><span>歸檔位置（雲端資料夾網址或存放地點）</span>
+        <input value={location} onChange={e => setLocation(e.target.value)} /></label>
       <h3>結案心得</h3>
       <div className="form-grid">
         <label className="field full"><span>成功經驗</span><textarea value={notes.success_notes} onChange={e => setNotes({ ...notes, success_notes: e.target.value })} /></label>
@@ -987,9 +1037,16 @@ function Close({ project, bookings, reload }: { project: any; bookings: any[]; r
           </select>
         </div>
       ))}
-      <div className="modal-foot"><button className="btn primary" onClick={close} disabled={busy}>結案</button></div>
+      <div className="modal-foot">
+        <span className="muted small">{left.length ? "還有 " + left.length + " 項沒確認" : !location.trim() ? "還沒填歸檔位置" : ""}</span>
+        <button className="btn primary" onClick={submit} disabled={busy || left.length > 0 || !location.trim()}>送主管確認結案</button>
+      </div>
     </div>
   );
+}
+
+function parseJson<T>(text: string | null | undefined, fallback: T): T {
+  try { return text ? JSON.parse(text) : fallback; } catch { return fallback; }
 }
 
 // ---------- 專案行事曆 ----------

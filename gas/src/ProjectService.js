@@ -7,6 +7,10 @@
 const PROJECT_STAGES = ['規劃中', '籌備中', '執行準備', '活動完成', '結案中', '已結案', '暫停'];
 // 這些階段不算進行中：工作台、提醒、燈號都略過。
 const PROJECT_CLOSED_STAGES_ = ['活動完成', '結案中', '已結案', '暫停'];
+// 結案流程：送出 → 主管確認（已結案）或退回
+const CLOSE_STATUS = { SUBMITTED: '待主管確認', APPROVED: '已確認', RETURNED: '退回補件' };
+// 結案前要逐項確認的檔案；本案沒有的選「本案沒有」
+const ARCHIVE_ITEMS = ['合約與報價單', '企劃書與簡報', '設計完稿檔', '活動照片與影片', '簽到表與名單', '成果報告與驗收文件', '發票與支出憑證'];
 const TASK_STATUSES = ['未開始', '進行中', '待內部確認', '待客戶確認', '待廠商回覆', '卡關', '已完成', '取消'];
 const TASK_DONE_STATUSES_ = ['已完成', '取消'];
 const TASK_WAITING_STATUSES_ = ['待內部確認', '待客戶確認', '待廠商回覆'];
@@ -70,6 +74,7 @@ const ProjectService = {
       contracts: ContractService.forProject(id),
       budget: finance && typeof BudgetService !== 'undefined' ? BudgetService.forProject(id) : null,
       canSeeFinance: finance,
+      archiveItems: ARCHIVE_ITEMS,
     };
   },
 
@@ -209,18 +214,74 @@ const ProjectService = {
     });
   },
 
+  /** 改階段。「已結案」不能直接改，要走結案流程（歸檔確認＋主管確認）；已結案的只有主管能改回來。 */
   setStage(id, expected, stage, ctx) {
     if (PROJECT_STAGES.indexOf(stage) === -1) throw new AppError(ERROR_CODES.VALIDATION, '未知的執行階段：' + stage);
-    return this.present(ctx, updateRecord_('projects', id, expected, { stage }, ctx.account));
+    return withScriptLock_(() => {
+      const repo = repo_('projects');
+      const snapshot = loadCurrentForWrite_(repo, id, expected);
+      const cur = snapshot.record;
+      if (stage === cur.stage) return this.present(ctx, cur);
+      if (stage === '已結案') throw new AppError(ERROR_CODES.VALIDATION, '結案要到「結案」頁確認檔案已歸檔，再由主管確認');
+      if (cur.stage === '已結案' && !hasRole_(ctx, [ROLES.ADMIN, ROLES.MANAGER])) throw new AppError(ERROR_CODES.FORBIDDEN, '專案已結案，只有主管可以重新開啟');
+      const patch = { stage };
+      // 還沒確認就改階段＝撤回；重新開啟的專案要重新送結案
+      if (cur.close_status === CLOSE_STATUS.SUBMITTED || cur.close_status === CLOSE_STATUS.APPROVED) patch.close_status = null;
+      const saved = repo.writeSnapshot(snapshot, patch, ctx.account);
+      if (cur.stage === '已結案') audit_(ctx, 'project.reopen', 'projects', id, { stage });
+      return this.present(ctx, saved);
+    });
   },
 
-  /** 結案：階段改成已結案，同時對這次合作的供應商評分（評分彙總回供應商主檔）。 */
-  close(id, expected, ratings, notes, ctx) {
+  /**
+   * 送出結案：檔案逐項確認（已歸檔／本案沒有）、填歸檔位置，階段變成「結案中」等主管確認。
+   * 供應商評分先存著，主管確認時才寫入供應商資料，退回重送就不會重複評分。
+   */
+  submitClose(id, expected, input, ctx) {
     return withScriptLock_(() => {
-      const project = updateRecord_('projects', id, expected,
-        Object.assign({ stage: '已結案' }, pickAllowed_(notes || {}, ['success_notes', 'improve_notes'], '結案心得')), ctx.account);
-      if (ratings.length) SupplierService.rate(id, ratings, ctx);
-      return this.present(ctx, project);
+      const repo = repo_('projects');
+      const snapshot = loadCurrentForWrite_(repo, id, expected);
+      const cur = snapshot.record;
+      if (cur.stage === '已結案') throw new AppError(ERROR_CODES.VALIDATION, '這個專案已經結案');
+      if (cur.close_status === CLOSE_STATUS.SUBMITTED) throw new AppError(ERROR_CODES.VALIDATION, '已經送出結案，等主管確認');
+      const given = input.checks || {};
+      const missing = ARCHIVE_ITEMS.filter(x => given[x] !== 'done' && given[x] !== 'na');
+      if (missing.length) throw new AppError(ERROR_CODES.VALIDATION, '還沒確認歸檔：' + missing.join('、'));
+      const checks = {};
+      ARCHIVE_ITEMS.forEach(x => { checks[x] = given[x]; });
+      const location = String(input.archive_location || '').trim();
+      if (!location) throw new AppError(ERROR_CODES.VALIDATION, '請填歸檔位置（雲端資料夾網址或存放地點）');
+      input.ratings.forEach(r => { if (!(Number(r.score) >= RATING_MIN_ && Number(r.score) <= RATING_MAX_)) throw new AppError(ERROR_CODES.VALIDATION, '評分必須是 1 到 5'); });
+      const saved = repo.writeSnapshot(snapshot, Object.assign({}, pickAllowed_(input.notes || {}, ['success_notes', 'improve_notes'], '結案心得'), {
+        stage: '結案中', archive_location: location, close_checks: JSON.stringify(checks), close_ratings: JSON.stringify(input.ratings),
+        close_status: CLOSE_STATUS.SUBMITTED, close_submitted_by: ctx.account, close_submitted_at: nowIso_(),
+        close_reviewed_by: null, close_reviewed_at: null, close_review_note: null,
+      }), ctx.account);
+      audit_(ctx, 'project.close.submit', 'projects', id, { location, checks });
+      return this.present(ctx, saved);
+    });
+  },
+
+  /** 主管確認結案，或退回（要寫原因）。 */
+  reviewClose(id, expected, approve, note, ctx) {
+    return withScriptLock_(() => {
+      const repo = repo_('projects');
+      const snapshot = loadCurrentForWrite_(repo, id, expected);
+      const cur = snapshot.record;
+      if (cur.close_status !== CLOSE_STATUS.SUBMITTED) throw new AppError(ERROR_CODES.VALIDATION, '這個專案沒有待確認的結案');
+      if (!approve && !note) throw new AppError(ERROR_CODES.VALIDATION, '退回請寫原因');
+      const saved = repo.writeSnapshot(snapshot, Object.assign({
+        close_status: approve ? CLOSE_STATUS.APPROVED : CLOSE_STATUS.RETURNED,
+        close_reviewed_by: ctx.account, close_reviewed_at: nowIso_(), close_review_note: note || null,
+      }, approve ? { stage: '已結案' } : {}), ctx.account);
+      if (approve) {
+        // 重新開啟後再結案的，評過的供應商不再評一次
+        const rated = repo_('supplier_ratings').findWhere(r => r.project_id === id).map(r => r.supplier_id);
+        const ratings = JSON.parse(cur.close_ratings || '[]').filter(r => rated.indexOf(r.supplier_id) === -1);
+        if (ratings.length) SupplierService.rate(id, ratings, ctx);
+      }
+      audit_(ctx, approve ? 'project.close.approve' : 'project.close.return', 'projects', id, { note: note || null });
+      return this.present(ctx, saved);
     });
   },
 };
@@ -769,8 +830,11 @@ function projectRoutes_() {
     'project.delete': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
       ProjectService.remove(requireString_(p, 'id'), requireString_(p, 'expectedUpdatedAt'), ctx) },
     'project.close': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
-      ProjectService.close(requireString_(p, 'id'), requireString_(p, 'expectedUpdatedAt'),
-        requireArray_(p, 'ratings').map(r => pickAllowed_(r, ['supplier_id', 'score', 'comment'], '評分')), p.notes, ctx) },
+      ProjectService.submitClose(requireString_(p, 'id'), requireString_(p, 'expectedUpdatedAt'), {
+        checks: p.checks, archive_location: p.archive_location, notes: p.notes,
+        ratings: requireArray_(p, 'ratings').map(r => pickAllowed_(r, ['supplier_id', 'score', 'comment'], '評分')) }, ctx) },
+    'project.closeReview': { roles: [ROLES.ADMIN, ROLES.MANAGER], handler: (p, ctx) =>
+      ProjectService.reviewClose(requireString_(p, 'id'), requireString_(p, 'expectedUpdatedAt'), p.approve === true, p.note ? String(p.note).trim() : '', ctx) },
     'task.create': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
       TaskService.create(requireString_(p, 'project_id'), pickTask(p.record), ctx) },
     'task.update': { roles: INTERNAL_ROLES_, handler: (p, ctx) => {
