@@ -120,6 +120,8 @@ const TABLES = {
   site_surveys: { prefix: 'svy', cache: false, columns: cols_(
     'project_id!, survey_date:date!, location!, venue_address, venue_contact, surveyor_accounts, event_type, est_attendance:num, ' +
     'requirement_file, requirements, checks, conclusion, risks, next_steps, status!, printed_at:dt, printed_by, task_id, venue_setting') },
+  // 場勘相片索引（照片保留於本次場勘私人 Google 文件，表格不存影像本體）
+  survey_photos: { prefix: 'svp', cache: false, columns: cols_('survey_id!, slot!, doc_id!, image_key!, sha!, file_name, width:num!, height:num!, bytes:num!, note') },
   // 合約要求事項：合約、報價單、需求書答應要做的事；due_base/due_offset 是跟著活動日算的期限
   contract_items: { prefix: 'cti', cache: false, columns: cols_(
     'project_id!, source, source_file, category!, title!, detail, clause, penalty, due_date:date, due_rule, due_base, due_offset:num, ' +

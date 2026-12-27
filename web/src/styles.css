@@ -318,3 +318,25 @@ th .pick { margin: -9px -6px; }
 @media (max-width: 720px) { .archive-row > span { flex-basis: 100%; } }
 .svl-places { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .svl-places .btn { flex: 1 1 140px; min-height: 44px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; text-decoration: none; }
+
+/* 場勘：手機優先、缺漏永遠有文字，攝影和相簿分開操作。 */
+.photo-survey { margin: 16px 0; }
+.photo-progress { display:flex; flex-direction:column; gap:8px; padding:14px; border:1px solid #cbd5e1; border-radius:12px; margin:12px 0; }
+.photo-progress.incomplete { background:#fff7ed; border-color:#fdba74; color:#9a3412; }
+.photo-progress.complete { background:#ecfdf5; border-color:#86efac; color:#065f46; }
+.photo-progress progress { width:100%; height:12px; }
+.photo-progress ul { margin:0; padding-left:24px; display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:4px 16px; }
+.photo-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(225px,1fr)); gap:12px; margin-top:12px; }
+.photo-slot { display:flex; flex-direction:column; gap:7px; border:1px solid #cbd5e1; border-radius:10px; padding:12px; min-width:0; }
+.photo-slot.missing { border-left:5px solid #f97316; }
+.photo-slot.done { border-left:5px solid #16a34a; }
+.photo-slot label { display:block; }
+.photo-file { position:relative; cursor:pointer; text-align:center; min-height:44px; }
+.photo-file input[type=file] { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
+.photo-file:focus-within { outline:2px solid #2563eb; outline-offset:2px; }
+.photo-slot input:not([type=file]),.photo-design textarea { width:100%; }
+.photo-preview { border:1px solid #cbd5e1; padding:12px; border-radius:10px; margin-top:12px; }
+.photo-preview img { display:block; max-width:100%; max-height:65vh; object-fit:contain; margin:8px auto; }
+.photo-design { border-top:1px solid #cbd5e1; padding-top:16px; margin-top:20px; }
+.photo-output pre { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; line-height:1.6; }
+@media(max-width:600px){.photo-grid{grid-template-columns:1fr}.photo-progress ul{grid-template-columns:1fr}}
