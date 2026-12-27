@@ -4,9 +4,9 @@
  * - 上新版時整批下載完才換；下載不完整就維持舊版。保留前一版，讓還開著的分頁能繼續用。
  * 版本與檔案清單在建置時填入（vite.config.ts）。
  */
-const VERSION = "88adcc3d00f6";
-const FILES = ["assets/Admin-CPRGoQVz.js","assets/Ai-CFeVTnQz.js","assets/Attendance-DsBZug53.js","assets/Dispatch-D7oYFbn4.js","assets/Downloads-DuoFqtmd.js","assets/Expenses-B51RnuMH.js","assets/Media-BEXBtEY3.js","assets/Meetings-BGXKkDDQ.js","assets/PartTimers-CdCVYXhF.js","assets/Partners-DLfv8N8t.js","assets/People-DxXtpaGL.js","assets/PriceRefs-Dsk2KkkT.js","assets/Projects-CJMZo8Cz.js","assets/PublicTenders-DxzM4dEf.js","assets/Reports-BM4tqe6S.js","assets/Resources-BcL5vK6J.js","assets/SheetFile-Bg18uLv-.js","assets/Survey-Dkgp26Mn.js","assets/SurveyLink-1yGOY2G5.js","assets/Tenders-DzGSPt8m.js","assets/Timesheet-CI6VplVj.js","assets/constants-GPIQrIkh.js","assets/early-1f5fa7ca.js","assets/importTemplates-DX6CdP6b.js","assets/index-DAkpoU5Y.css","assets/index-H_4BCKGv.js","assets/print-DhnNuXxy.js","logo.png"];
-const ENTRY = "assets/index-H_4BCKGv.js"; // 主程式檔名：確認抓到的網頁和這一版是同一版
+const VERSION = "7a8546b8e7f1";
+const FILES = ["assets/Admin-CGOmcvxo.js","assets/Ai-Be2tQHMu.js","assets/Attendance-Dpem_I-o.js","assets/Dispatch-CvZ7vO0N.js","assets/Downloads-BpdJ0Kau.js","assets/Expenses-BdMDJs-v.js","assets/Media-DaH7UUnA.js","assets/Meetings-7QkSprII.js","assets/PartTimers-DTRuDbul.js","assets/Partners-DrmgykLr.js","assets/People-CQJug-bY.js","assets/PriceRefs-DDSAFUqu.js","assets/Projects-CiABtzHO.js","assets/PublicTenders-Crf7LExo.js","assets/Reports-B5o6SRzH.js","assets/Resources-CLAMkA7M.js","assets/SheetFile-Bl1l2IvW.js","assets/Survey-COK9WRM6.js","assets/SurveyLink-Dfip7a4K.js","assets/Tenders-BODZKBYm.js","assets/Timesheet-DreB1GDR.js","assets/constants-GPIQrIkh.js","assets/early-1f5fa7ca.js","assets/importTemplates-DzmYUpc8.js","assets/index-D6RxnF87.js","assets/index-jTGHO_zt.css","assets/print-DhnNuXxy.js","logo.png"];
+const ENTRY = "assets/index-D6RxnF87.js"; // 主程式檔名：確認抓到的網頁和這一版是同一版
 const PREFIX = "impr-office-static-";
 const NAME = PREFIX + VERSION;
 const ROOT = new URL("./", self.location.href);
