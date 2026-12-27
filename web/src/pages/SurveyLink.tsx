@@ -24,7 +24,9 @@ const STATES: { v: SurveyCheck["state"]; label: string; title: string }[] = [
   { v: "ok", label: "☑", title: "已確認" }, { v: "pending", label: "⚑", title: "待確認" }, { v: "na", label: "—", title: "不適用" },
 ];
 
-function Checklist({ survey, project, places }: { survey: any; project: any; places: Place[] }) {
+function Checklist({ survey: first, project, places: firstPlaces }: { survey: any; project: any; places: Place[] }) {
+  // 場勘資料（室內／室外、類型、地點）被改過時，開著的勾選頁也要跟著換項目
+  const [{ survey, places }, setInfo] = useState({ survey: first, places: firstPlaces });
   const { nameOf } = useLookups();
   const sc = useSurveyChecks(survey.id, survey.checks, survey.updated_at);
   const [reqs, setReqs] = useState<SurveyRequirement[]>(() => parseJson(survey.requirements, []));
@@ -33,14 +35,18 @@ function Checklist({ survey, project, places }: { survey: any; project: any; pla
   const progress = surveyProgress(sc.checks, setting);
 
   useEffect(() => {
-    const t = setInterval(() => {
+    const refresh = () => {
       if (document.hidden) return;
       call<any>("survey.get", { id: survey.id }).then(r => {
         sc.merge(parseJson(r.survey.checks, {}), r.survey.updated_at);
         setReqs(parseJson(r.survey.requirements, []));
+        setInfo({ survey: r.survey, places: r.places || [] });
       }, () => {});
-    }, 20000);
-    return () => clearInterval(t);
+    };
+    const t = setInterval(refresh, 20000);
+    // 手機切回這一頁時馬上更新，不必等 20 秒
+    document.addEventListener("visibilitychange", refresh);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", refresh); };
   }, [survey.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const row = (i: SurveyItem, extra?: string) => {

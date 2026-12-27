@@ -93,6 +93,11 @@ const SurveyService = {
     return withScriptLock_(() => {
       const repo = repo_('site_surveys');
       const snapshot = loadCurrentForWrite_(repo, id, expected);
+      // 室內外、類型、日期或地點改了，先前印的紙本就不對了：清掉列印紀錄，重新提醒要印
+      const old = snapshot.record;
+      if (old.printed_at && ['venue_setting', 'event_type', 'survey_date', 'location'].some(k => k in clean && (clean[k] || null) !== (old[k] || null))) {
+        clean.printed_at = null; clean.printed_by = null;
+      }
       const saved = repo.writeSnapshot(snapshot, clean, ctx.account);
       this.syncTask_(saved, ctx);
       return saved;

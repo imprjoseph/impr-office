@@ -111,9 +111,12 @@ export function Surveys({ project, surveys, reload, startNew }: { project: any; 
   );
 }
 
-function SurveyCard({ project, survey, open, onToggle, reload, nameOf }: { project: any; survey: any; open: boolean; onToggle: () => void; reload: () => void; nameOf: (a?: string) => string }) {
+function SurveyCard({ project, survey: listed, open, onToggle, reload, nameOf }: { project: any; survey: any; open: boolean; onToggle: () => void; reload: () => void; nameOf: (a?: string) => string }) {
   const { busy, run } = useAction();
   const [editing, setEditing] = useState(false);
+  // 存檔後馬上用後端回傳的那筆，不等整個專案重新載入；不然這段時間清單和列印還是舊的室內／室外
+  const [saved, setSaved] = useState<any>(null);
+  const survey = saved && saved.updated_at > listed.updated_at ? saved : listed;
   const toast = useToast();
   const sc = useSurveyChecks(survey.id, survey.checks, survey.updated_at);
   const { checks } = sc;
@@ -141,7 +144,7 @@ function SurveyCard({ project, survey, open, onToggle, reload, nameOf }: { proje
   const save = async (patch: any, ok = "已儲存") => {
     const r = await run(() => update(patch), ok);
     if (r) {
-      setDirty(false); sc.ver.current = r.updated_at;
+      setDirty(false); sc.ver.current = r.updated_at; setSaved(r);
       // 記住自己存過的內容，下次比對「別人有沒有改」才準
       (Object.keys(loaded.current) as (keyof typeof loaded.current)[]).forEach(k => { if (k in patch) loaded.current[k] = r[k] || ""; });
       reload();

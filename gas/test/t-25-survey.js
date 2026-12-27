@@ -72,8 +72,14 @@ module.exports = (test, { assert }) => {
     assert.strictEqual(row().survey_date, day(4));
     call('amy', 'survey.markPrinted', { id: a.id });
     assert.deepStrictEqual(row().locations, ['大安森林公園']);
-    call('amy', 'survey.markPrinted', { id: b.id });
+    const p = call('amy', 'survey.markPrinted', { id: b.id });
     assert.strictEqual(row(), undefined);
+    // 印完才改成室內：紙本過時，重新提醒；只改結論不用重印
+    const c1 = call('hazel', 'survey.update', { id: b.id, expectedUpdatedAt: p.updated_at, patch: { conclusion: '可行', venue_setting: '室外' } });
+    assert.ok(c1.printed_at);
+    const c2 = call('hazel', 'survey.update', { id: b.id, expectedUpdatedAt: c1.updated_at, patch: { venue_setting: '室內' } });
+    assert.ok(!c2.printed_at);
+    assert.deepStrictEqual(row().locations, ['大安森林公園']);
   });
 
   test('[場勘] 需求書：PDF 交給 Claude 讀（附檔案）、只回建議；分類不對歸到紀錄與下一步；非 PDF、太大、太短擋下', (env) => {
