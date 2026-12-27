@@ -220,7 +220,7 @@ export function ProjectDetail({ id, start }: { id: string; start?: string }) {
   const lk = useLookups();
   const { data, error, loading, reload, setData } = useLoad<any>("project.get", { id });
   const opts = useLoad<any>("project.options");
-  const [tab, setTab] = useState(start === "contract" || start === "close" ? start : "tasks");
+  const [tab, setTab] = useState(start === "contract" || start === "survey" || start === "close" ? start : "tasks");
   const [editing, setEditing] = useState(false);
   const [newSurvey, setNewSurvey] = useState(false);
   const { busy, run } = useAction();

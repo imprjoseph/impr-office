@@ -283,6 +283,7 @@ tr.pending td { opacity: .55; }
 .tag { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px dashed var(--line); border-radius: 99px; font-size: .75rem; color: var(--muted); font-weight: 400; }
 .linklike { background: none; border: 0; padding: 0; font: inherit; text-align: left; cursor: pointer; color: inherit; }
 .svy-head, .svy-actions { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+a.btn { text-decoration: none; }
 .svy-btns { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .svy-actions { position: sticky; bottom: 0; background: var(--card); padding: 10px 0; border-top: 1px solid var(--line); margin-top: 12px; }
 .svy-table td:first-child { width: 50%; }

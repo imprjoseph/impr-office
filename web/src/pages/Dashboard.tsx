@@ -72,7 +72,7 @@ export default function Dashboard() {
               <section className="card">
                 <h2>場勘表還沒印（{data.surveys.length}）</h2>
                 <ul className="list">{data.surveys.map((x: any) => (
-                  <li key={x.project_id}><a href={"#/projects/" + x.project_id}><b>{x.name}</b>
+                  <li key={x.project_id}><a href={"#/projects/" + x.project_id + "/survey"}><b>{x.name}</b>
                     <span className="meta"><span className="red">{x.reason}</span>{x.locations?.length ? "・" + x.locations.join("、") : ""}{x.survey_date ? "・場勘 " + shortDate(x.survey_date) : ""}{x.start_date ? "・活動 " + shortDate(x.start_date) : ""}</span></a></li>
                 ))}</ul>
               </section>

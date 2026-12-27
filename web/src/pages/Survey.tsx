@@ -4,7 +4,7 @@ import { Empty, Field, Modal, RecordForm, useAction, useLookups, useToast } from
 import { unzip } from "../xlsx";
 import {
   SURVEY_EVENT_TYPES, SURVEY_EXTRAS, SURVEY_SETTINGS, forSetting, SURVEY_MEASURES, SURVEY_SECTIONS, SurveyCheck, SurveyItem, SurveyRequirement,
-  parseJson, printSurvey, readRequirementFile, surveyLink, surveyProgress,
+  parseJson, printSurvey, readRequirementFile, surveyProgress,
 } from "../survey";
 import { cautionGroups } from "../surveyCautions";
 import { SurveyPhotoPanel } from "./SurveyPhotoPanel";
@@ -118,7 +118,6 @@ function SurveyCard({ project, survey: listed, open, onToggle, reload, nameOf }:
   // 存檔後馬上用後端回傳的那筆，不等整個專案重新載入；不然這段時間清單和列印還是舊的室內／室外
   const [saved, setSaved] = useState<any>(null);
   const survey = saved && saved.updated_at > listed.updated_at ? saved : listed;
-  const toast = useToast();
   const sc = useSurveyChecks(survey.id, survey.checks, survey.updated_at);
   const { checks } = sc;
   const [photoReady,setPhotoReady] = useState(false);
@@ -154,12 +153,6 @@ function SurveyCard({ project, survey: listed, open, onToggle, reload, nameOf }:
     return r;
   };
   const saveAll = () => save({ requirements: reqs, ...concl });
-  const copyLink = async () => {
-    const url = surveyLink(survey.id);
-    try { await navigator.clipboard.writeText(url); toast("已複製連結，貼給同仁就能在手機上勾選"); }
-    catch { prompt("複製這個連結給同仁：", url); }
-  };
-
   const print = async () => {
     // 先存再印，紙本和系統一致；開視窗要在使用者點擊當下，所以先印、再記錄列印
     const current = { ...survey, checks: JSON.stringify(checks), requirements: JSON.stringify(reqs), ...concl };
@@ -223,7 +216,8 @@ function SurveyCard({ project, survey: listed, open, onToggle, reload, nameOf }:
         </button>
         <div className="svy-btns">
           <button className="btn primary" onClick={print} disabled={busy}>🖨 印場勘表</button>
-          <button className="btn" onClick={copyLink}>🔗 線上勾選連結</button>
+          <a className="btn" href={"#/survey/" + survey.id}
+            onClick={e => { if (dirty && !confirm("場勘結論還沒儲存，離開會不見。要直接打開場勘表嗎？")) e.preventDefault(); }}>📋 打開場勘表</a>
           {open && <button className="btn" onClick={() => setEditing(true)}>修改日期地點</button>}
         </div>
       </div>

@@ -84,7 +84,7 @@ function Checklist({ survey: first, project, places: firstPlaces }: { survey: an
         <p className="muted">{project.name}{project.code ? "（" + project.code + "）" : ""}・{String(survey.survey_date).replace(/-/g, "/")}・{setting || "室內／室外未選"}</p>
         <p><b>必查 {progress.done}/{progress.total}</b>　{sc.saving ? "儲存中…" : "每點一下就自動存，同仁可以同時勾。"}</p>
         <label className="svl-filter"><input type="checkbox" checked={onlyOpen} onChange={e => setOnlyOpen(e.target.checked)} /> 只看還沒勾和待確認的</label>
-        <p><a href={"#/projects/" + survey.project_id}>回到專案</a></p>
+        <p><a href={"#/projects/" + survey.project_id + "/survey"}>回到專案</a></p>
       </section>
       {block("需求書特別需求", reqItems)}
       {cautionGroups(survey, project).map(g => <div key={g.title}>{block("注意事項：" + g.title, g.items)}</div>)}
