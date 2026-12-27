@@ -4,9 +4,9 @@
  * - 上新版時整批下載完才換；下載不完整就維持舊版。保留前一版，讓還開著的分頁能繼續用。
  * 版本與檔案清單在建置時填入（vite.config.ts）。
  */
-const VERSION = "7a8546b8e7f1";
-const FILES = ["assets/Admin-CGOmcvxo.js","assets/Ai-Be2tQHMu.js","assets/Attendance-Dpem_I-o.js","assets/Dispatch-CvZ7vO0N.js","assets/Downloads-BpdJ0Kau.js","assets/Expenses-BdMDJs-v.js","assets/Media-DaH7UUnA.js","assets/Meetings-7QkSprII.js","assets/PartTimers-DTRuDbul.js","assets/Partners-DrmgykLr.js","assets/People-CQJug-bY.js","assets/PriceRefs-DDSAFUqu.js","assets/Projects-CiABtzHO.js","assets/PublicTenders-Crf7LExo.js","assets/Reports-B5o6SRzH.js","assets/Resources-CLAMkA7M.js","assets/SheetFile-Bl1l2IvW.js","assets/Survey-COK9WRM6.js","assets/SurveyLink-Dfip7a4K.js","assets/Tenders-BODZKBYm.js","assets/Timesheet-DreB1GDR.js","assets/constants-GPIQrIkh.js","assets/early-1f5fa7ca.js","assets/importTemplates-DzmYUpc8.js","assets/index-D6RxnF87.js","assets/index-jTGHO_zt.css","assets/print-DhnNuXxy.js","logo.png"];
-const ENTRY = "assets/index-D6RxnF87.js"; // 主程式檔名：確認抓到的網頁和這一版是同一版
+const VERSION = "e071a7b71983";
+const FILES = ["assets/Admin-B_m8WNEu.js","assets/Ai-Nu3lcgdG.js","assets/Attendance-DJzqPhE1.js","assets/Dispatch-CWjGUQ06.js","assets/Downloads-DqMeb8fw.js","assets/Expenses-CMabYH1p.js","assets/Media-BYDOuOHZ.js","assets/Meetings-5YJu0rZw.js","assets/PartTimers-DYxmIB8c.js","assets/Partners-BSBnJ7z-.js","assets/People-CjNC6obj.js","assets/PriceRefs-DceGgZQv.js","assets/Projects-Gi2vqpub.js","assets/PublicTenders-DNmbfz54.js","assets/Reports-Bi7w-vw1.js","assets/Resources-CHOOM0HF.js","assets/SheetFile-CzGUyrUA.js","assets/Survey-Dp9fn2qe.js","assets/SurveyLink-Dsxo2CUy.js","assets/SurveyPhotoPanel-BO-jRcXE.js","assets/Tenders-Bm2NumVC.js","assets/Timesheet-CQrURdD7.js","assets/constants-GPIQrIkh.js","assets/early-b025465e.js","assets/importTemplates-Dany6rHn.js","assets/index-C4ZPRSCE.css","assets/index-DpLoFaAB.js","assets/print-DhnNuXxy.js","logo.png"];
+const ENTRY = "assets/index-DpLoFaAB.js"; // 主程式檔名：確認抓到的網頁和這一版是同一版
 const PREFIX = "impr-office-static-";
 const NAME = PREFIX + VERSION;
 const ROOT = new URL("./", self.location.href);
