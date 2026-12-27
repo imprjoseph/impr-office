@@ -209,12 +209,14 @@ function createGasGlobals() {
       DocumentApp: {
         ParagraphHeading: { HEADING1: 'H1', HEADING2: 'H2', HEADING3: 'H3' },
         create: title => {
-          const paras = [];
-          const doc = { title, paras, getBody: () => ({ appendParagraph: t => { const p = { t, setHeading(h) { p.h = h; return p; } }; paras.push(p); return p; } }),
-            saveAndClose() {}, getUrl: () => 'https://docs.google.com/document/d/mock-' + env.docs.length };
-          env.docs.push(doc);
-          return doc;
+          const paras = [], images = [], id='mock-'+(env.docs.length+1);
+          const body={ appendParagraph: t => { const p={ t,setHeading(h){p.h=h;return p;} }; paras.push(p); return p; },
+            appendImage: blob=>{const image={blob,title:'',w:1280,h:960,setAltTitle(v){this.title=v;return this;},getAltTitle(){return this.title;},getWidth(){return this.w;},getHeight(){return this.h;},setWidth(v){this.w=v;return this;},setHeight(v){this.h=v;return this;},getBlob(){return this.blob;},getAs(){return this.blob;}};images.push(image);return image;},
+            getImages:()=>images.slice() };
+          const doc={title,paras,images,getBody:()=>body,saveAndClose(){},getId:()=>id,getUrl:()=> 'https://docs.google.com/document/d/'+id };
+          env.docs.push(doc);return doc;
         },
+        openById: id=>{const d=env.docs.find(x=>x.getId()===id);if(!d)throw new Error('document not found');return d;},
       },
       ContentService: {
         MimeType: { JSON: 'json' },

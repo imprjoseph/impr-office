@@ -207,7 +207,7 @@ export function printSurvey(project: any, survey: any, nameOf: (a?: string) => s
     .blank{border:1px solid #bbb;min-height:44px;padding:6px;white-space:pre-wrap}.sign{display:flex;justify-content:space-between;margin-top:18px}
     @media print{body{margin:10mm}h2{break-after:avoid}}
   </style></head><body>
-  <div class="top"><div><h1>場勘表</h1><div>${esc(project.code)}・${esc(project.name)}</div></div><div class="qr">${qrSvg(surveyLink(survey.id))}<small><b>手機掃描<br>線上勾選</b><br>登入後直接勾，<br>多人可同時勾</small></div><img src="${logo}" alt="imPR 新動力公關" height="32"></div>
+  <div class="top"><div><h1>場勘表</h1><div>${esc(project.code)}・${esc(project.name)}</div></div><div class="qr">${qrSvg(surveyLink(survey.id))}<small><b>手機掃描<br>線上勾選／拍照</b><br>登入後逐項上傳，<br>現場即時看缺漏</small></div><img src="${logo}" alt="imPR 新動力公關" height="32"></div>
   <div class="meta">
     <b>場勘日期</b><span>${esc(survey.survey_date)}</span><b>場勘地點</b><span>${esc(survey.location)}</span>
     <b>場地地址</b><span>${esc(survey.venue_address)}</span><b>場地窗口</b><span>${esc(survey.venue_contact)}</span>
@@ -222,7 +222,7 @@ export function printSurvey(project: any, survey: any, nameOf: (a?: string) => s
   ${cautions.length ? `<h2>場勘注意事項（${cautions.map(g => esc(g.title)).join("・")}）</h2>
   <table><tbody>${cautions.map(g => `<tr><th colspan="3">${esc(g.title)}</th></tr>` + g.items.map(row).join("")).join("")}</tbody></table>` : ""}
   <div class="grid">
-    <div><h2>必拍照片（${photos.length} 張）</h2><table><tbody>${photos.map(row).join("")}</tbody></table></div>
+    <div><h2>必拍照片（${photos.length} 項，雙方向分別拍；掃 QR 上傳）</h2><table><tbody>${photos.map(row).join("")}</tbody></table></div>
     <div><h2>必量尺寸（${measures.length} 項・cm）</h2><table><tbody>${measures.map(row).join("")}</tbody></table></div>
   </div>
   <h2>依活動類型加拍／加量（有才勾）</h2>

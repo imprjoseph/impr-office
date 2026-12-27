@@ -5,9 +5,10 @@
 import { useEffect, useState } from "react";
 import { call } from "../api";
 import { useLookups } from "../ui";
-import { SURVEY_EXTRAS, SURVEY_MEASURES, SURVEY_PHOTOS, SURVEY_SECTIONS, SurveyCheck, SurveyItem, SurveyRequirement, forSetting, parseJson, surveyProgress } from "../survey";
+import { SURVEY_EXTRAS, SURVEY_MEASURES, SURVEY_SECTIONS, SurveyCheck, SurveyItem, SurveyRequirement, forSetting, parseJson, surveyProgress } from "../survey";
 import { cautionGroups } from "../surveyCautions";
 import { useSurveyChecks } from "./Survey";
+import { SurveyPhotoPanel } from "./SurveyPhotoPanel";
 
 type Place = { id: string; location: string; survey_date: string; status: string };
 
@@ -81,7 +82,7 @@ function Checklist({ survey, project, places }: { survey: any; project: any; pla
       </section>
       {block("需求書特別需求", reqItems)}
       {cautionGroups(survey, project).map(g => <div key={g.title}>{block("注意事項：" + g.title, g.items)}</div>)}
-      {block("必拍照片", forSetting(SURVEY_PHOTOS, setting))}
+      <SurveyPhotoPanel key={survey.id} survey={survey} />
       {block("必量尺寸（cm）", forSetting(SURVEY_MEASURES, setting))}
       {block("依活動類型加拍／加量（有才勾）", SURVEY_EXTRAS, i => (i as any).when)}
       {SURVEY_SECTIONS.map((s, n) => <div key={s.id}>{block((n + 1) + ". " + s.title, forSetting(s.items, setting))}</div>)}

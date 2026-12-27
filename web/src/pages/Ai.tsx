@@ -2,7 +2,8 @@
  * AI 文件與設計：同仁逐項填（能選的用選的），可先「套用範本」看示範內容再改。
  * 欄位定義由後端 ai.forms 提供，前後端用同一份。平面設計：Claude 寫文案與提示詞，再交給 GPT 出圖（可改提示詞或換變化版重出）。
  */
-import { useState } from "react";
+import { useState, useEffect } from "react";
+import { SurveyPhotoPanel } from "./SurveyPhotoPanel";
 import { call } from "../api";
 import { Loading, Page, Tabs, useAction, useLoad, useLookups } from "../ui";
 
@@ -14,9 +15,9 @@ export default function Ai() {
   const forms = useLoad<any>("ai.forms");
   return (
     <Page title="AI 文件與設計" sub="照項目填寫，能選的直接選；不確定怎麼填，先按「套用範本」看示範。AI 產出的是初稿，送出前請確認事實、人名與數字；沒填的地方會標【待補】。">
-      <Tabs tabs={[["doc", "文件產出"], ["design", "平面設計"]]} value={tab} onChange={setTab} />
+      <Tabs tabs={[["doc", "文件產出"], ["design", "平面設計"], ["space", "專業會展空間設計"]]} value={tab} onChange={setTab} />
       <Loading error={forms.error} loading={forms.loading && !forms.data} />
-      {forms.data && (tab === "doc" ? <Docs forms={forms.data.docs} /> : <Design form={forms.data.design} />)}
+      {tab === "space" ? <SpaceDesignPicker /> : forms.data && (tab === "doc" ? <Docs forms={forms.data.docs} /> : <Design form={forms.data.design} />)}
     </Page>
   );
 }
@@ -242,4 +243,11 @@ function Design({ form }: { form: any }) {
       )}
     </div>
   );
+}
+
+function SpaceDesignPicker(){
+ const [projectId,setProjectId]=useState(""),[surveys,setSurveys]=useState<any[]>([]),[surveyId,setSurveyId]=useState(""),[error,setError]=useState("");
+ useEffect(()=>{setSurveys([]);setSurveyId("");setError("");let live=true;if(projectId)call<any[]>("survey.list",{project_id:projectId}).then(r=>{if(live)setSurveys(r.filter(s=>s.status!=="取消"));},e=>{if(live)setError(e.message);});return()=>{live=false;};},[projectId]);
+ const selected=surveys.find(s=>s.id===surveyId);
+ return <div className="card"><h3>專業會展空間設計｜從真實場勘接續</h3><p className="muted">選擇專案與場勘地點；原有照片、尺寸、需求書特別需求會直接帶入，不必重複輸入。</p><div className="form-grid"><ProjectPicker value={projectId} onPick={id=>setProjectId(id)}/><label>場勘地點<select value={surveyId} onChange={e=>setSurveyId(e.target.value)}><option value="">請選擇場勘</option>{surveys.map(s=><option key={s.id} value={s.id}>{s.survey_date}・{s.location}</option>)}</select></label></div>{error&&<p className="error">{error}</p>}{projectId&&!surveys.length&&!error&&<p className="muted">此專案尚無可用場勘，請先到專案新增。</p>}{selected&&<SurveyPhotoPanel key={selected.id} survey={selected}/>}</div>;
 }

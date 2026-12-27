@@ -23,6 +23,8 @@ module.exports = (test, { assert }) => {
     assert.throws(() => call('hazel', 'survey.update', { id: s.id, expectedUpdatedAt: moved.updated_at, patch: { checks: '不是 JSON' } }), /格式錯誤/);
     assert.throws(() => call('hazel', 'survey.update', { id: s.id, expectedUpdatedAt: moved.updated_at, patch: { status: '亂填' } }), /狀態/);
 
+    assert.throws(()=>call('hazel','survey.update',{id:s.id,expectedUpdatedAt:moved.updated_at,patch:{status:'已完成'}}),/照片不足/);
+    call('hazel','survey.photoStatus',{id:s.id}).slots.forEach((x,i)=>{const base64=Buffer.from([255,216,255,224,0,6,65,66,67,i,255,192,0,17,8,3,192,5,0,3,1,17,0,2,17,0,3,17,0,255,217]).toString('base64');call('hazel','survey.uploadPhoto',{id:s.id,slot:x.id,base64});});
     const done = call('hazel', 'survey.update', { id: s.id, expectedUpdatedAt: moved.updated_at, patch: { status: '已完成', conclusion: '空間可行' } });
     task = call('hazel', 'project.get', { id: project.id }).tasks.find(t => t.id === s.task_id);
     assert.strictEqual(task.status, '已完成');

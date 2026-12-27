@@ -93,6 +93,10 @@ const SurveyService = {
     return withScriptLock_(() => {
       const repo = repo_('site_surveys');
       const snapshot = loadCurrentForWrite_(repo, id, expected);
+      if (clean.status === '已完成' && snapshot.record.status !== '已完成') {
+        const st=SurveyPhotoService.status(Object.assign({},snapshot.record,clean));
+        if(!st.ready) throw new AppError(ERROR_CODES.VALIDATION,'照片不足，請先補拍：'+st.missing.map(x=>x.title).join('、'));
+      }
       const saved = repo.writeSnapshot(snapshot, clean, ctx.account);
       this.syncTask_(saved, ctx);
       return saved;
@@ -249,6 +253,11 @@ function surveyRoutes_() {
     } },
     'survey.setCheck': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
       SurveyService.setCheck(requireString_(p, 'id'), requireString_(p, 'key'), pickAllowed_(p.value || {}, ['state', 'note'], '檢核'), ctx) },
+    'survey.photoStatus': { roles: INTERNAL_ROLES_, handler: p => SurveyPhotoService.status(loadSurveyPhoto_(requireString_(p,'id'))) },
+    'survey.uploadPhoto': { roles: INTERNAL_ROLES_, handler: (p,ctx) => SurveyPhotoService.upload(pickAllowed_(p,['id','slot','base64','file_name','note'],'場勘照片'),ctx) },
+    'survey.getPhoto': { roles: INTERNAL_ROLES_, handler: p => SurveyPhotoService.get(requireString_(p,'id'),requireString_(p,'photo_id')) },
+    'survey.spaceDesignLatest': { roles: INTERNAL_ROLES_, handler: p => SurveyPhotoService.latest(requireString_(p,'id')) },
+    'survey.spaceDesign': { roles: INTERNAL_ROLES_, handler: (p,ctx) => SurveyPhotoService.design(requireString_(p,'id'),p.extra||'',ctx) },
     'survey.markPrinted': { roles: INTERNAL_ROLES_, handler: (p, ctx) => SurveyService.markPrinted(requireString_(p, 'id'), ctx) },
     'survey.unprinted': { roles: INTERNAL_ROLES_, handler: () => SurveyService.unprinted() },
     'survey.readRequirements': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
