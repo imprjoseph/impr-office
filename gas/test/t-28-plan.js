@@ -1,0 +1,85 @@
+/** 依客戶需求列待辦：先有需求才能整批列工作、參考過往類似專案、AI 兩段建議、需求與工作一起存。 */
+module.exports = (test, { assert }) => {
+  const NEED = '國際論壇 200 人，中英同步口譯，全程直播';
+  const say = lines => ({ type: 'message', stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 },
+    content: [{ type: 'text', text: lines.map(x => (typeof x === 'string' ? x : JSON.stringify(x))).join('\n') }] });
+
+  test('[需求] 沒有工作的專案要先有需求才能整批列工作；已有工作的不受影響；手動加一項不擋；需求要有內容', ({ call }) => {
+    call('boss', 'template.create', { record: { category: '合約行政', title: '簽約', offset_days: -60, sort: 1 } });
+    const { project } = call('hazel', 'project.create', { record: { name: '空專案', start_date: '2027-05-10' } });
+    const ids = call('hazel', 'task.templatePreview', { project_id: project.id }).items.map(i => i.template_id);
+    const add = () => call('hazel', 'task.addFromTemplates', { project_id: project.id, template_ids: ids });
+    assert.throws(add, /請先輸入客戶需求/);
+    assert.throws(() => call('hazel', 'task.importMany', { project_id: project.id, tasks: [{ title: 'A' }] }), /請先輸入客戶需求/);
+    assert.throws(() => call('hazel', 'project.create', { record: { name: '直接套', start_date: '2027-05-10' }, applyTemplate: true }), /請先輸入客戶需求/);
+    const need = (n, who) => call(who || 'hazel', 'plan.addNeed', { project_id: project.id, need: n });
+    assert.throws(() => need({ source: '客戶需求', content: '太短' }), /至少寫 10 個字/);
+    assert.throws(() => need({ source: '需求書' }), /請上傳需求書/);
+    assert.throws(() => need({ source: '聽說' }), /來源不正確/);
+    assert.throws(() => need({ source: '客戶需求', content: 'x'.repeat(8001) }), /太長/);
+    assert.throws(() => need({ source: '客戶需求', content: NEED }, 'pt1'), e => e.code === 'FORBIDDEN_ERROR');
+    need({ source: '客戶需求', content: NEED });
+    assert.strictEqual(add().length, ids.length);
+    assert.strictEqual(call('amy', 'project.get', { id: project.id }).needs[0].content, NEED);
+    const old = call('hazel', 'project.create', { record: { name: '本來就有工作' } }).project;
+    call('hazel', 'task.create', { project_id: old.id, record: { title: '手動加' } });
+    assert.strictEqual(call('hazel', 'task.importMany', { project_id: old.id, tasks: [{ title: 'A' }] }).length, 1);
+  });
+
+  test('[需求] 過往經驗：同類型、同客戶、名稱相近的案子；同名合併、帶延誤天數與活動前幾天；取消、場勘、會議待辦不算', ({ app, call }) => {
+    call('boss', 'template.create', { record: { category: '合約行政', title: '簽約', offset_days: -60, sort: 1 } });
+    const mk = (record, titles) => { const p = call('hazel', 'project.create', { record }).project;
+      titles.forEach(t => call('hazel', 'task.create', { project_id: p.id, record: t })); return p; };
+    const last = mk({ name: '2026 國際醫學論壇', project_type: '論壇', client_name: '醫學會', start_date: '2026-05-10' },
+      [{ title: '簽 約', due_date: '2026-03-01' }, { title: '口譯設備測試', category: '司儀口譯', due_date: '2026-05-08' }, { title: '講者接機', due_date: '2026-05-09' },
+        { title: '不做了', status: '取消' }, { title: '場勘：某地（先印場勘表帶去）' }]);
+    mk({ name: '社區園遊會', project_type: '園遊會', start_date: '2026-06-01' }, [{ title: '攤位' }, { title: '舞台' }, { title: '保險' }]);
+    const t = call('hazel', 'project.get', { id: last.id }).tasks.find(x => x.title === '口譯設備測試');
+    app.withScriptLock_(() => app.repo_('project_tasks').updateMany({ [t.id]: { status: '已完成', done_at: '2026-05-11T02:00:00.000Z' } }, 'hazel'));
+    const { project } = call('hazel', 'project.create', { record: { name: '2027 國際醫學論壇', project_type: '論壇', start_date: '2027-05-10' } });
+    const c = call('amy', 'plan.candidates', { project_id: project.id });
+    assert.deepStrictEqual(c.similar.map(p => p.name), ['2026 國際醫學論壇']);
+    const by = Object.fromEntries(c.items.map(i => [i.title, i]));
+    assert.deepStrictEqual([by['簽約'].from, by['簽約'].projects.length], ['參考工作', 1]);
+    assert.deepStrictEqual([by['口譯設備測試'].from, by['口譯設備測試'].offset, by['口譯設備測試'].late], ['過往專案', -2, 3]);
+    ['簽 約', '不做了', '攤位', '場勘：某地（先印場勘表帶去）'].forEach(x => assert.ok(!by[x], x));
+  });
+
+  test('[需求] AI 分兩段讀：固定用 Claude、不送金額、亂填的欄位擋掉、不寫入；沒有需求不送；需求與工作一起存，有錯整批不寫', (env) => {
+    const { call, properties, aiCalls } = env;
+    properties.ANTHROPIC_API_KEY = 'test-key';
+    call('boss', 'template.create', { record: { category: '合約行政', title: '簽約', offset_days: -60, sort: 1 } });
+    const { project } = call('hazel', 'project.create', { record: { name: '論壇', start_date: '2027-05-10' } });
+    const read = (p, who) => call(who || 'hazel', 'plan.read', { project_id: project.id, ...p });
+    assert.throws(() => read({ part: 'pick' }), /請先輸入客戶需求/);
+    assert.throws(() => read({ part: 'x', content: NEED }), /讀取範圍/);
+    assert.strictEqual(aiCalls.length, 0);
+    env.aiHandler = () => say([{ ref: 'A1', offset: -70, why: '去年晚簽' }, { ref: 'A1' }, { ref: 'A99' }, '說明文字']);
+    assert.deepStrictEqual(read({ part: 'pick', content: NEED }).items, [{ ref: 'A1', offset: -70, why: '去年晚簽' }]);
+    assert.match(aiCalls[0].body.messages[0].content, /【客戶需求】[\s\S]*同步口譯[\s\S]*A1｜合約行政｜簽約/);
+    env.aiHandler = () => say([{ summary: ['200 人'], ask: ['直播平台？'] }, { title: '訂口譯', category: '亂', offset: 9999, due: '下週', priority: '急', why: '同步口譯' }, '{"title":"被截斷']);
+    const x = read({ part: 'extra', source: '需求書', file_name: 'a.pdf', pdf_base64: Buffer.from('%PDF-1.4 ' + 'x'.repeat(40)).toString('base64') });
+    assert.deepStrictEqual([x.summary, x.ask], [['200 人'], ['直播平台？']]);
+    assert.deepStrictEqual(x.items, [{ title: '訂口譯', category: '整體時程', offset: null, due: '', priority: '中', why: '同步口譯' }]);
+    assert.strictEqual(aiCalls[1].body.messages[0].content[0].type, 'document');
+    env.aiHandler = () => say(['看不懂']);
+    assert.throws(() => read({ part: 'extra', content: NEED }), /格式有誤/);
+    // 系統報價單：看不到報價的人不能帶；送出去的內容沒有金額
+    call('hazel', 'budget.addLine', { project_id: project.id, record: { category: '硬體設備', item: '同步口譯設備', quote_amount: 987654 } });
+    assert.throws(() => read({ part: 'pick', use_quote: true }, 'amy'), e => e.code === 'FORBIDDEN_ERROR');
+    env.aiHandler = () => say([{ ref: 'A1' }]);
+    read({ part: 'pick', use_quote: true });
+    const sent = JSON.stringify(aiCalls[aiCalls.length - 1].body);
+    assert.ok(/同步口譯設備/.test(sent) && !/987654/.test(sent));
+    const now = () => { const g = call('hazel', 'project.get', { id: project.id }); return [g.needs.length, g.tasks.length]; };
+    assert.deepStrictEqual(now(), [0, 0]);
+    const need = { source: '需求書', file_name: 'a.pdf', summary: '200 人' };
+    assert.throws(() => call('hazel', 'plan.apply', { project_id: project.id, need, tasks: [{ title: '好' }, { title: '' }] }), /第 2 項缺少/);
+    assert.deepStrictEqual(now(), [0, 0]);
+    assert.strictEqual(call('hazel', 'plan.apply', { project_id: project.id, need, tasks: [{ title: '簽約', due_date: '2027-03-01' }, { title: '訂口譯', category: '司儀口譯' }] }).added, 2);
+    assert.deepStrictEqual(now(), [1, 2]);
+    // 之後補需求：先前的需求會一起帶給 AI
+    read({ part: 'pick', content: '客戶追加晚宴，約 10 桌' });
+    assert.match(aiCalls[aiCalls.length - 1].body.messages[0].content, /【先前輸入過的需求】[\s\S]*200 人/);
+  });
+};

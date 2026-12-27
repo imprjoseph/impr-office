@@ -32,9 +32,9 @@ call('boss', 'template.seedTypes', {});
 const cli = call('hazel', 'client.create', { record: { name: '資策會數轉院', industry: '法人' } });
 const sup = call('hazel', 'supplier.create', { record: { name: '富立音響', category: '音響', contact_name: '林先生', contact_phone: '02-2345-6789' } });
 call('hazel', 'supplier.create', { record: { name: '藍鯊攝影', category: '攝影／錄影' } });
-const a = call('hazel', 'project.create', { record: { name: '資策會淨零研討會', client_id: cli.id, client_name: '資策會數轉院', venue: '台大醫院國際會議中心', start_date: day(5), end_date: day(5), contract_amount: 850000 }, applyTemplate: true }).project;
-const b = call('amy', 'project.create', { record: { name: '台日智慧電桿交流會', client_name: '資策會AI院', venue: '台北晶華', start_date: day(20), end_date: day(21) }, applyTemplate: true }).project;
-call('hazel', 'project.create', { record: { name: '2027 醫學年會', client_name: '醫學會', start_date: day(80), end_date: day(81) }, applyTemplate: true });
+const a = call('hazel', 'project.create', { record: { name: '資策會淨零研討會', client_id: cli.id, client_name: '資策會數轉院', venue: '台大醫院國際會議中心', start_date: day(5), end_date: day(5), contract_amount: 850000 }, applyTemplate: true, needs: '測試用的客戶需求內容' }).project;
+const b = call('amy', 'project.create', { record: { name: '台日智慧電桿交流會', client_name: '資策會AI院', venue: '台北晶華', start_date: day(20), end_date: day(21) }, applyTemplate: true, needs: '測試用的客戶需求內容' }).project;
+call('hazel', 'project.create', { record: { name: '2027 醫學年會', client_name: '醫學會', start_date: day(80), end_date: day(81) }, applyTemplate: true, needs: '測試用的客戶需求內容' });
 const tasks = call('hazel', 'project.get', { id: a.id }).tasks;
 call('hazel', 'task.update', { id: tasks[0].id, expectedUpdatedAt: tasks[0].updated_at, patch: { status: '已完成' } });
 call('hazel', 'task.update', { id: tasks[3].id, expectedUpdatedAt: tasks[3].updated_at, patch: { status: '卡關', blocker: '部長行程未定', next_step: '週三前再確認' } });
@@ -87,6 +87,16 @@ env.aiHandler = (body, url) => {
   if (body.tools) return { type: 'message', stop_reason: 'end_turn', usage: { input_tokens: 100, output_tokens: 50 }, content: [{ type: 'text',
     text: '## 單位簡介\n（本機示範）這裡會是 AI 上網查到的單位簡介。\n\n## 近期重點\n- 示範重點一\n\n## 既有新聞稿寫法\n- 標題常用「主題＋活動名稱」\n- 導言先寫首長與活動目的',
     citations: [{ type: 'web_search_result_location', url: 'https://www.hpa.gov.tw/', title: '示範來源：國民健康署' }] }] };
+  if (/規劃這個專案的待辦事項/.test(body.system)) {
+    const text = [].concat(body.messages[0].content).map(c => c.text || c).join('');
+    const refs = text.split('【可挑的工作】')[1].trim().split('\n').map(l => l.split('｜'));
+    return { type: 'message', stop_reason: 'end_turn', usage: { input_tokens: 900, output_tokens: 400 }, content: [{ type: 'text',
+      text: (/這次只從/.test(body.system) ? refs.filter((r, i) => i % 5 !== 4).map((r, i) => ({ ref: r[0], offset: null, why: i % 4 === 0 ? '需求有提到' : '' }))
+        : [{ summary: ['與會 200 人，需中英同步口譯', '全程直播並提供回放', '茶敘兩場，含素食'], ask: ['直播平台由誰提供帳號？', '貴賓名單何時確定？'] },
+          { title: '確認同步口譯人員與口譯間位置', category: '司儀口譯', offset: -30, due: '', priority: '高', why: '需求：中英同步口譯' },
+          { title: '直播測試與備援網路', category: '攝影錄影', offset: -3, due: '', priority: '關鍵', why: '需求：全程直播並提供回放' },
+          { title: '提送活動手冊初稿給客戶', category: '輸出物', offset: null, due: day(12), priority: '高', why: '需求寫明的日期' }]).map(x => JSON.stringify(x)).join('\n') }] };
+  }
   if (/合約管理專員/.test(body.system)) return { type: 'message', stop_reason: 'end_turn', usage: { input_tokens: 300, output_tokens: 200 }, content: [{ type: 'text',
     text: (/這次只列「條款/.test(body.system) ? [{ sign_date: day(-5) },
       { category: '保險', title: '投保公共意外責任險並繳交保單', detail: '每人 300 萬、每事故 1,500 萬', clause: '第 13 條', penalty: '未投保不予付款', base: 'event_start', offset: -14, due_rule: '活動前 14 日' },

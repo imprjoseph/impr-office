@@ -72,6 +72,7 @@ const ProjectService = {
       bookings: repo_('supplier_bookings').findWhere(b => b.project_id === id && b.status !== BOOKING_STATUS.CANCELLED),
       surveys: SurveyService.forProject(id),
       contracts: ContractService.forProject(id),
+      needs: PlanService.forProject(id),
       budget: finance && typeof BudgetService !== 'undefined' ? BudgetService.forProject(id) : null,
       canSeeFinance: finance,
       archiveItems: ARCHIVE_ITEMS,
@@ -85,6 +86,9 @@ const ProjectService = {
   create(data, ctx, options) {
     options = options || {};
     const imported = options.tasks ? importTaskRows_(options.tasks) : [];
+    // 建立時就要整批帶入工作的，也要先有客戶需求
+    if ((options.applyTemplate || options.copyFrom || options.tasks) && !options.needs) throw new AppError(ERROR_CODES.VALIDATION, NEED_REQUIRED_);
+    const need = options.needs ? normalizeNeed_({ source: '客戶需求', content: options.needs }) : null;
     // 管理者帳號不當 PM：管理者建專案時 PM 先空白，由同仁指派
     const record = fillClientContact_(syncClientName_(Object.assign({ stage: '規劃中', pm_account: ctx.role === ROLES.ADMIN ? null : ctx.account }, data)), null);
     assertPmNotAdmin_(record.pm_account);
@@ -100,6 +104,7 @@ const ProjectService = {
         ? checkProjectCode_(record.code, null, projects)
         : nextProjectCode_(projects.map(p => p.code), record.start_date, todayIso_());
       const project = repo_('projects').insert(record, ctx.account);
+      if (need) repo_('project_needs').insert(Object.assign(need, { project_id: project.id }), ctx.account);
       let tasks = [];
       if (options.applyTemplate && project.start_date) {
         tasks = TaskService.createFromTemplates(project, ctx);
@@ -171,7 +176,7 @@ const ProjectService = {
       if (loans.length) blockers.push(loans.length + ' 筆借用中的資材（請先歸還）');
       if (blockers.length) throw new AppError(ERROR_CODES.VALIDATION, '「' + p.name + '」還有 ' + blockers.join('、') + '，不能刪除；不做了可以改成「暫停」');
       const counts = {};
-      ['project_tasks', 'meetings', 'budget_lines', 'project_changes', 'site_surveys', 'contract_items'].forEach(table => {
+      ['project_tasks', 'meetings', 'budget_lines', 'project_changes', 'site_surveys', 'contract_items', 'project_needs'].forEach(table => {
         const ids = repo_(table).findWhere(r => r.project_id === id).map(r => r.id);
         repo_(table).markDeletedMany(ids, ctx.account);
         counts[table] = ids.length;
@@ -326,6 +331,7 @@ const TaskService = {
       const project = repo_('projects').findById(projectId);
       if (!project) throw new AppError(ERROR_CODES.NOT_FOUND, '找不到專案');
       if (!project.start_date) throw new AppError(ERROR_CODES.VALIDATION, '請先填專案的活動日期，才能推算工作截止日');
+      assertNeeds_(projectId);
       const want = {};
       templateIds.forEach(id => { want[id] = true; });
       const have = {};
@@ -357,6 +363,7 @@ const TaskService = {
   copyFromProject(projectId, fromId, taskIds, keepOwners, ctx) {
     return withScriptLock_(() => {
       const c = copyContext_(projectId, fromId);
+      assertNeeds_(projectId);
       const want = {};
       taskIds.forEach(id => { want[id] = true; });
       return this.insertMany_(c.tasks.filter(t => want[t.id] && !c.have[normName_(t.title)]).map(t => ({
@@ -372,9 +379,10 @@ const TaskService = {
   importMany(projectId, rows, ctx) {
     const records = importTaskRows_(rows);
     return withScriptLock_(() => {
-      prefetch_(['projects', 'project_tasks']);
+      prefetch_(['projects', 'project_tasks', 'project_needs']);
       const project = repo_('projects').findById(projectId);
       if (!project) throw new AppError(ERROR_CODES.NOT_FOUND, '找不到專案');
+      assertNeeds_(projectId);
       const have = {};
       repo_('project_tasks').findWhere(t => t.project_id === projectId).forEach(t => { have[normName_(t.title)] = true; });
       const now = nowIso_();
@@ -815,11 +823,11 @@ function projectRoutes_() {
     'project.options': { roles: INTERNAL_ROLES_, handler: () =>
       ({ stages: PROJECT_STAGES, statuses: TASK_STATUSES, priorities: TASK_PRIORITIES, categories: TASK_CATEGORIES }) },
     'project.list': { roles: INTERNAL_ROLES_, prefetch: PROJECT_LIST_TABLES_, resultCache: { tables: PROJECT_LIST_TABLES_ }, handler: (p, ctx) => ProjectService.list(ctx) },
-    'project.get': { roles: INTERNAL_ROLES_, prefetch: ['projects', 'people', 'clients', 'suppliers', 'supplier_bookings', 'project_tasks', 'meetings', 'budget_lines', 'site_surveys', 'contract_items', 'project_changes', 'expense_claims', 'attendance', 'dispatch_assignments'], handler: (p, ctx) => ProjectService.get(requireString_(p, 'id'), ctx) },
+    'project.get': { roles: INTERNAL_ROLES_, prefetch: ['projects', 'people', 'clients', 'suppliers', 'supplier_bookings', 'project_tasks', 'meetings', 'budget_lines', 'site_surveys', 'contract_items', 'project_needs', 'project_changes', 'expense_claims', 'attendance', 'dispatch_assignments'], handler: (p, ctx) => ProjectService.get(requireString_(p, 'id'), ctx) },
     'project.create': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
       ProjectService.create(pickAllowed_(p.record || {}, PROJECT_FIELDS_, '專案'), ctx, {
         applyTemplate: p.applyTemplate === true, copyFrom: p.copyFrom ? requireString_(p, 'copyFrom') : null, keepOwners: p.keepOwners === true,
-        tasks: p.tasks ? requireArray_(p, 'tasks') : null }) },
+        tasks: p.tasks ? requireArray_(p, 'tasks') : null, needs: p.needs ? requireString_(p, 'needs') : null }) },
     'project.importMany': { roles: [ROLES.ADMIN, ROLES.MANAGER], handler: (p, ctx) => ProjectService.importMany(requireArray_(p, 'rows'), ctx) },
     'project.update': { roles: INTERNAL_ROLES_, handler: (p, ctx) => {
       const a = updateArgs_(p, PROJECT_FIELDS_, '專案');

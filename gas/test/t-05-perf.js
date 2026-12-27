@@ -9,7 +9,7 @@ module.exports = (test, { assert }) => {
     call('boss', 'template.seedTypes', {});
     const ids = [];
     for (let i = 0; i < 6; i++) {
-      ids.push(call(i % 2 ? 'hazel' : 'amy', 'project.create', { record: { name: '專案' + i, project_type: '論壇', start_date: '2027-03-1' + i, pm_account: i % 2 ? 'hazel' : 'amy' }, applyTemplate: true }).project.id);
+      ids.push(call(i % 2 ? 'hazel' : 'amy', 'project.create', { record: { name: '專案' + i, project_type: '論壇', start_date: '2027-03-1' + i, pm_account: i % 2 ? 'hazel' : 'amy' }, applyTemplate: true, needs: '測試用的客戶需求內容' }).project.id);
     }
     return ids;
   };

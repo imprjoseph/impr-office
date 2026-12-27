@@ -341,3 +341,21 @@ th .pick { margin: -9px -6px; }
 .photo-design { border-top:1px solid #cbd5e1; padding-top:16px; margin-top:20px; }
 .photo-output pre { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; line-height:1.6; }
 @media(max-width:600px){.photo-grid{grid-template-columns:1fr}.photo-progress ul{grid-template-columns:1fr}}
+.needs-card summary { cursor: pointer; }
+.needs-card .need { margin: 10px 0; }
+.needs-card .need p { white-space: pre-wrap; margin: 4px 0; }
+.plan-notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin: 8px 0; }
+.plan-notes > div { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.plan-notes ul, .plan-similar ul { margin: 6px 0 0; padding-left: 20px; }
+.plan-table td:first-child { width: 34px; }
+.plan-table td:last-child { width: 160px; }
+.plan-quote { margin: 12px 0; }
+.plan-quote > span { font-weight: 600; font-size: .92rem; }
+.plan-quote label { display: flex; gap: 8px; align-items: flex-start; margin-top: 6px; }
+.plan-quote input { flex: none; width: 18px; height: 18px; margin-top: 3px; }
+@media (max-width: 640px) {
+  .plan-table thead { display: none; }
+  .plan-table tr { display: grid; grid-template-columns: 34px 1fr; border-bottom: 1px solid var(--line); padding: 6px 0; }
+  .plan-table td { border: 0; padding: 4px 6px; }
+  .plan-table td:last-child { grid-column: 2; width: auto; }
+}

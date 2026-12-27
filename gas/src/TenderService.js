@@ -86,7 +86,7 @@ const TenderService = {
         pm_account: (PeopleService.byAccount(tender.owner_account) || {}).office_role === ROLES.ADMIN ? null : tender.owner_account,
         tender_id: tender.id,
         contract_amount: tender.award_amount || tender.bid_amount || null,
-      }, input), ctx, { applyTemplate: true });
+      }, input), ctx, {}); // 工作不直接套範本：建好後先輸入需求書，再列待辦
       const updated = repo.writeSnapshot(snapshot, { project_id: result.project.id }, ctx.account);
       return { tender: updated, project: result.project, taskCount: result.tasks.length };
     });

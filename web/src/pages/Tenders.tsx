@@ -50,10 +50,10 @@ export default function Tenders() {
   };
   const convert = async (v: any) => {
     const r = await run(() => call<any>("tender.convertToProject", { id: converting.id, expectedUpdatedAt: converting.updated_at, project: v }), "已建立專案");
-    if (r) { setConverting(null); setEditing(undefined); lk.refresh(["projects"]); location.hash = "#/projects/" + r.project.id; }
+    if (r) { setConverting(null); setEditing(undefined); lk.refresh(["projects"]); location.hash = "#/projects/" + r.project.id + "/plan"; }
   };
   return (
-    <Page title="標案" sub="評估 → 準備 → 投標 → 開標結果；得標一鍵建立專案並套用 T-60 工作範本。"
+    <Page title="標案" sub="評估 → 準備 → 投標 → 開標結果；得標一鍵建立專案，再依需求書列出待辦。"
       actions={<button className="btn primary" onClick={() => setEditing(null)}>＋ 新增標案</button>}>
       <div className="stats">
         <div className="stat"><b>{(data || []).filter(t => ["evaluating", "preparing"].includes(t.status)).length}</b><span>評估、準備中</span></div>
@@ -90,7 +90,7 @@ export default function Tenders() {
       )}
       {converting && (
         <Modal title="轉成專案" onClose={() => setConverting(null)}>
-          <p className="muted">會建立專案「{converting.title}」，客戶 {converting.agency}，PM 為標案負責人，並依活動日期套用工作範本。</p>
+          <p className="muted">會建立專案「{converting.title}」，客戶 {converting.agency}，PM 為標案負責人，建好後接著上傳需求書，列出待辦事項。</p>
           <RecordForm busy={busy} initial={undefined} onSubmit={convert} onCancel={() => setConverting(null)} submitLabel="建立專案" fields={[
             { name: "start_date", label: "活動日期", type: "date" }, { name: "end_date", label: "結束日期", type: "date" },
             { name: "venue", label: "地點" }, { name: "project_type", label: "活動類型" }, { name: "client_id", label: "客戶", type: "client" },

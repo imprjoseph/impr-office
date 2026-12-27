@@ -122,6 +122,8 @@ const TABLES = {
     'requirement_file, requirements, checks, conclusion, risks, next_steps, status!, printed_at:dt, printed_by, task_id, venue_setting') },
   // 場勘相片索引（照片保留於本次場勘私人 Google 文件，表格不存影像本體）
   survey_photos: { prefix: 'svp', cache: false, columns: cols_('survey_id!, slot!, doc_id!, image_key!, sha!, file_name, width:num!, height:num!, bytes:num!, note') },
+  // 客戶需求：列工作清單前輸入的需求；content 是同仁打的字，summary 是 AI 整理的重點（檔案本身不保存）
+  project_needs: { prefix: 'ned', cache: false, columns: cols_('project_id!, source!, file_name, content, summary') },
   // 合約要求事項：合約、報價單、需求書答應要做的事；due_base/due_offset 是跟著活動日算的期限
   contract_items: { prefix: 'cti', cache: false, columns: cols_(
     'project_id!, source, source_file, category!, title!, detail, clause, penalty, due_date:date, due_rule, due_base, due_offset:num, ' +

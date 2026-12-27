@@ -46,6 +46,7 @@ const COLUMN_LABELS_ = {
     surveyor_accounts: '場勘人員', event_type: '活動類型', est_attendance: '預估人數', requirement_file: '需求書檔名', requirements: '需求書特別需求',
     checks: '檢核結果', conclusion: '結論', risks: '主要風險', next_steps: '下一步', status: '狀態', printed_at: '列印時間', printed_by: '列印人',
     task_id: '對應工作', venue_setting: '室內／室外' },
+  project_needs: { project_id: '專案', source: '來源', file_name: '檔名', content: '客戶需求', summary: '需求重點' },
   contract_items: { project_id: '專案', source: '來源', source_file: '來源檔名', category: '類別', title: '要求事項', detail: '具體要求', clause: '條次／頁碼',
     penalty: '沒做到的後果', due_date: '期限', due_rule: '原文期限', due_base: '期限基準', due_offset: '期限加減天數', owner_account: '負責人', status: '狀態',
     done_at: '完成時間', done_by: '完成人', note: '備註' },

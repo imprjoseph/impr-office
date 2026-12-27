@@ -8,7 +8,7 @@ module.exports = (test, { assert }) => {
 
   test('[專案] 建立編號接當月流水號、套範本產生工作（截止日 = 活動日 + offset）、同名擋下', ({ call }) => {
     seedTemplates(call);
-    const r = call('hazel', 'project.create', { record: { name: '2027 醫學年會', start_date: '2027-03-10', end_date: '2027-03-11' }, applyTemplate: true });
+    const r = call('hazel', 'project.create', { record: { name: '2027 醫學年會', start_date: '2027-03-10', end_date: '2027-03-11' }, applyTemplate: true, needs: '測試用的客戶需求內容' });
     assert.match(r.project.code, /^1\d{4}001$/);
     assert.strictEqual(r.project.pm_account, 'hazel');
     assert.deepStrictEqual(r.tasks.map(t => [t.code, t.due_date, t.owner_account]),
@@ -102,7 +102,7 @@ module.exports = (test, { assert }) => {
     assert.strictEqual(call('amy', 'task.mine')[0].project_name, '記者會');
   });
 
-  test('[標案] 流程不能跳關；同仁不能改別人的；得標轉專案套範本、帶 PM 與合約金額、只能轉一次', ({ call }) => {
+  test('[標案] 流程不能跳關；同仁不能改別人的；得標轉專案先不列工作（要先輸入需求）、帶 PM 與合約金額、只能轉一次', ({ call }) => {
     seedTemplates(call);
     const t = call('hazel', 'tender.create', { record: { title: '2027 防詐宣導', agency: '電信協會', award_amount: 1200000 } });
     assert.throws(() => call('hazel', 'tender.setStatus', { id: t.id, expectedUpdatedAt: t.updated_at, status: 'won' }), e => /評估中/.test(e.message));
@@ -112,7 +112,7 @@ module.exports = (test, { assert }) => {
     const r = call('hazel', 'tender.convertToProject', { id: cur.id, expectedUpdatedAt: cur.updated_at, project: { start_date: '2027-04-01', end_date: '2027-04-01' } });
     assert.strictEqual(r.project.pm_account, 'hazel');
     assert.strictEqual(r.project.contract_amount, 1200000);
-    assert.strictEqual(r.taskCount, 2);
+    assert.strictEqual(r.taskCount, 0);
     assert.strictEqual(r.tender.project_id, r.project.id);
     assert.throws(() => call('hazel', 'tender.convertToProject', { id: cur.id, expectedUpdatedAt: r.tender.updated_at, project: {} }), e => /已經轉成/.test(e.message));
   });
@@ -131,7 +131,7 @@ module.exports = (test, { assert }) => {
 
   test('[範本] 依 sort 數字排序（0 排第一、10 排在 2 後面），工作編號照順序', ({ call }) => {
     [[10, '十'], [0, '零'], [2, '二']].forEach(([sort, title]) => call('boss', 'template.create', { record: { category: '整體時程', title, offset_days: -1, sort } }));
-    const r = call('hazel', 'project.create', { record: { name: 'x', start_date: '2027-01-10', end_date: '2027-01-10' }, applyTemplate: true });
+    const r = call('hazel', 'project.create', { record: { name: 'x', start_date: '2027-01-10', end_date: '2027-01-10' }, applyTemplate: true, needs: '測試用的客戶需求內容' });
     assert.deepStrictEqual(r.tasks.map(t => t.code + t.title), ['T-001零', 'T-002二', 'T-003十']);
   });
 
@@ -144,7 +144,7 @@ module.exports = (test, { assert }) => {
     const tpl = app.repo_('task_templates').findAll();
     assert.ok(tpl.some(t => t.title === '確認合約、報價與工作範圍' && !t.project_types && t.tip === '追加需求需留存書面紀錄'));
 
-    const { tasks } = call('hazel', 'project.create', { record: { name: '新品記者會', project_type: '記者會', start_date: '2027-03-20' }, applyTemplate: true });
+    const { tasks } = call('hazel', 'project.create', { record: { name: '新品記者會', project_type: '記者會', start_date: '2027-03-20' }, applyTemplate: true, needs: '測試用的客戶需求內容' });
     const titles = tasks.map(t => t.title);
     ['確認合約、報價與工作範圍', '完成第一次場勘', '進度會議（T-14）', '確認舞台、燈光、音響及投影', '燈光、音響進場架設與測試',
       '軟硬體測試與備援（簡報電腦、投影、報到系統）', '完成新聞稿及採訪通知', '擬定記者會流程與發言口徑'].forEach(k => assert.ok(titles.includes(k), k));
@@ -155,15 +155,15 @@ module.exports = (test, { assert }) => {
     assert.strictEqual(press.due_date, '2027-03-13');
     assert.match(press.note, /完成判斷：主辦確認\n提醒：需確認媒體聯訪對象/);
 
-    const v = call('hazel', 'project.create', { record: { name: '小琉球訪查', project_type: '訪查', start_date: '2027-04-01' }, applyTemplate: true });
+    const v = call('hazel', 'project.create', { record: { name: '小琉球訪查', project_type: '訪查', start_date: '2027-04-01' }, applyTemplate: true, needs: '測試用的客戶需求內容' });
     const vt = v.tasks.map(t => t.title);
     assert.ok(vt.includes('確認合約、報價與工作範圍') && vt.includes('確認航班與接送需求') && vt.includes('訪查成果報告'));
     assert.ok(!vt.includes('完成第一次場勘') && !vt.includes('確認舞台、燈光、音響及投影'));
 
-    const c = call('hazel', 'project.create', { record: { name: '年度頒獎', project_type: '頒獎典禮', start_date: '2027-05-01' }, applyTemplate: true });
+    const c = call('hazel', 'project.create', { record: { name: '年度頒獎', project_type: '頒獎典禮', start_date: '2027-05-01' }, applyTemplate: true, needs: '測試用的客戶需求內容' });
     assert.strictEqual(c.project.project_type, '典禮');
     assert.ok(c.tasks.some(t => t.title === '完成進場及總彩排') && c.tasks.some(t => t.title === '表演節目安排'));
-    const none = call('hazel', 'project.create', { record: { name: '未分類', start_date: '2027-05-01' }, applyTemplate: true });
+    const none = call('hazel', 'project.create', { record: { name: '未分類', start_date: '2027-05-01' }, applyTemplate: true, needs: '測試用的客戶需求內容' });
     assert.ok(none.tasks.some(t => t.title === '完成第一次場勘'));
     assert.throws(() => call('hazel', 'project.create', { record: { name: '亂填', project_type: '派對' } }), /活動類型只能是/);
     assert.strictEqual(call('boss', 'template.seedTypes', {}).added, 0);
@@ -173,7 +173,7 @@ module.exports = (test, { assert }) => {
   test('[專案] 園遊會：類型可選；代入現場活動基本事項＋園遊會專屬工作（攤商、許可、臨時用電、雨備）；不帶講師報名類', ({ call }) => {
     call('boss', 'template.seedTypes', {});
     assert.ok(call('hazel', 'project.types', {}).includes('園遊會'));
-    const { project, tasks } = call('hazel', 'project.create', { record: { name: '社區園遊會', project_type: '園遊會', start_date: '2027-04-18' }, applyTemplate: true });
+    const { project, tasks } = call('hazel', 'project.create', { record: { name: '社區園遊會', project_type: '園遊會', start_date: '2027-04-18' }, applyTemplate: true, needs: '測試用的客戶需求內容' });
     assert.strictEqual(project.project_type, '園遊會');
     const titles = tasks.map(t => t.title);
     ['完成第一次場勘', '確認司儀、口譯及外聘人員', '完成公共意外責任險', '完成撤場、清點與場復',
@@ -277,6 +277,8 @@ module.exports = (test, { assert }) => {
     assert.strictEqual(call('hazel', 'project.get', { id: src.id }).tasks.length, 3);
     // 沒填活動日期：可以複製，截止日空白；不沿用時全部給 PM
     const nodate = call('hazel', 'project.create', { record: { name: '日期未定' } }).project;
+    assert.throws(() => call('hazel', 'task.copyFromProject', { ...ids, project_id: nodate.id }), /請先輸入客戶需求/);
+    call('hazel', 'plan.addNeed', { project_id: nodate.id, need: { source: '需求書', file_name: '需求書.pdf' } });
     const free = call('hazel', 'task.copyFromProject', { ...ids, project_id: nodate.id });
     assert.ok(free.length === 3 && free.every(t => !t.due_date && t.owner_account === 'hazel' && !t.assistant_account));
     assert.throws(() => call('hazel', 'task.copyPreview', { project_id: src.id, from_project_id: src.id }), /其他專案/);
@@ -286,9 +288,9 @@ module.exports = (test, { assert }) => {
     const src = call('hazel', 'project.create', { record: { name: '舊案', start_date: '2027-03-31' } }).project;
     call('hazel', 'task.create', { project_id: src.id, record: { title: '主視覺', due_date: '2027-03-01', status: '已完成' } });
     call('hazel', 'task.create', { project_id: src.id, record: { title: '不做了', status: '取消' } });
-    const r = call('amy', 'project.create', { record: { name: '新案', start_date: '2027-04-30' }, copyFrom: src.id });
+    const r = call('amy', 'project.create', { record: { name: '新案', start_date: '2027-04-30' }, copyFrom: src.id, needs: '測試用的客戶需求內容' });
     assert.deepStrictEqual(r.tasks.map(t => [t.title, t.due_date, t.status, t.owner_account]), [['主視覺', '2027-03-31', '未開始', 'amy']]);
-    assert.throws(() => call('amy', 'project.create', { record: { name: '壞來源' }, copyFrom: 'prj_nope' }), /找不到要複製的專案/);
+    assert.throws(() => call('amy', 'project.create', { record: { name: '壞來源' }, copyFrom: 'prj_nope', needs: '測試用的客戶需求內容' }), /找不到要複製的專案/);
     assert.ok(!app.repo_('projects').findAll().some(p => p.name === '壞來源'));
   });
   test('[專案] 匯入工作：同名略過、沒負責人給 PM、已完成記時間；有一列不對整批不寫；新增專案時可一起匯入', ({ app, call }) => {
@@ -302,9 +304,9 @@ module.exports = (test, { assert }) => {
     assert.strictEqual(call('hazel', 'project.get', { id: project.id }).tasks.length, 1);
     const made = go([{ title: '簽 約' }, { title: '場勘', owner_account: 'amy', due_date: '2027-03-01' }, { title: '報價', status: '已完成' }]);
     assert.deepStrictEqual(made.map(t => [t.title, t.owner_account, t.status, !!t.done_at]), [['場勘', 'amy', '未開始', false], ['報價', 'hazel', '已完成', true]]);
-    const r = call('amy', 'project.create', { record: { name: '一起匯入' }, tasks: [{ title: 'A' }, { title: 'B' }] });
+    const r = call('amy', 'project.create', { record: { name: '一起匯入' }, needs: '測試用的客戶需求內容', tasks: [{ title: 'A' }, { title: 'B' }] });
     assert.strictEqual(r.tasks.length, 2);
-    assert.throws(() => call('amy', 'project.create', { record: { name: '匯入失敗' }, tasks: [{ title: 'A', status: '亂填' }] }), /未知的狀態/);
+    assert.throws(() => call('amy', 'project.create', { record: { name: '匯入失敗' }, needs: '測試用的客戶需求內容', tasks: [{ title: 'A', status: '亂填' }] }), /未知的狀態/);
     assert.ok(!app.repo_('projects').findAll().some(p => p.name === '匯入失敗'));
     assert.throws(() => call('pt1', 'task.importMany', { project_id: project.id, tasks: [{ title: 'A' }] }), e => e.code === 'FORBIDDEN_ERROR');
   });
@@ -353,7 +355,7 @@ module.exports = (test, { assert }) => {
   test('[專案] 刪除：管理者、主管或 PM 才能刪；連帶刪工作、預算、取消檔期；有已送出報帳或派遣排班擋下', ({ call, app }) => {
     call('boss', 'people.sync');
     call('boss', 'template.create', { record: { category: '合約行政', title: '確認合約', offset_days: -60 } });
-    const { project, tasks } = call('hazel', 'project.create', { record: { name: '要刪的案子', start_date: '2027-05-01' }, applyTemplate: true });
+    const { project, tasks } = call('hazel', 'project.create', { record: { name: '要刪的案子', start_date: '2027-05-01' }, applyTemplate: true, needs: '測試用的客戶需求內容' });
     assert.strictEqual(tasks.length, 1);
     call('hazel', 'budget.addLine', { project_id: project.id, record: { category: '場地', item: '場租', quote_amount: 1000 } });
     const sup = call('hazel', 'supplier.create', { record: { name: '音響行', category: '音響' } });
@@ -366,7 +368,7 @@ module.exports = (test, { assert }) => {
     cur = call('hazel', 'project.get', { id: project.id }).project;
     assert.throws(() => call('hazel', 'project.delete', { id: project.id, expectedUpdatedAt: cur.updated_at }), /已送出的報帳/);
     // 其他案子：沒有阻擋的就刪得掉
-    const other = call('hazel', 'project.create', { record: { name: '另一案', start_date: '2027-06-01' }, applyTemplate: true }).project;
+    const other = call('hazel', 'project.create', { record: { name: '另一案', start_date: '2027-06-01' }, applyTemplate: true, needs: '測試用的客戶需求內容' }).project;
     call('hazel', 'supplier.book', { supplier_id: sup.id, project_id: other.id, start_date: '2027-06-01', end_date: '2027-06-01' });
     call('hazel', 'budget.addLine', { project_id: other.id, record: { category: '場地', item: '場租', quote_amount: 500 } });
     cur = call('hazel', 'project.get', { id: other.id }).project;
@@ -381,7 +383,7 @@ module.exports = (test, { assert }) => {
   test('[工作] 批次更新：一次送多筆，各自成功或失敗；別人改過的那筆回報衝突、其他照存', ({ call, app }) => {
     call('boss', 'template.create', { record: { category: '合約行政', title: '甲', offset_days: -60 } });
     call('boss', 'template.create', { record: { category: '合約行政', title: '乙', offset_days: -30 } });
-    const { tasks } = call('hazel', 'project.create', { record: { name: '批次案', start_date: '2027-05-01' }, applyTemplate: true });
+    const { tasks } = call('hazel', 'project.create', { record: { name: '批次案', start_date: '2027-05-01' }, applyTemplate: true, needs: '測試用的客戶需求內容' });
     const [a, b] = tasks;
     // 別人先改了乙
     call('amy', 'task.update', { id: b.id, expectedUpdatedAt: b.updated_at, patch: { status: '進行中' } });

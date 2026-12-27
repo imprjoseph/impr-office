@@ -10,7 +10,7 @@ module.exports = (test, { assert }) => {
   test('[結果暫存] 首頁、專案列表第二次不讀表；有人寫入就重算並看到新資料', env => {
     const { call } = env;
     call('boss', 'template.seedTypes', {});
-    const p = call('hazel', 'project.create', { record: { name: '暫存專案', project_type: '論壇', start_date: '2027-03-10', pm_account: 'hazel' }, applyTemplate: true }).project;
+    const p = call('hazel', 'project.create', { record: { name: '暫存專案', project_type: '論壇', start_date: '2027-03-10', pm_account: 'hazel' }, applyTemplate: true, needs: '測試用的客戶需求內容' }).project;
     const d1 = call('hazel', 'dashboard.me', {});
     const l1 = call('hazel', 'project.list', {});
     reset(env);
