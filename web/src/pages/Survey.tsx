@@ -3,10 +3,11 @@ import { ApiError, call } from "../api";
 import { Empty, Field, Modal, RecordForm, useAction, useLookups, useToast } from "../ui";
 import { unzip } from "../xlsx";
 import {
-  SURVEY_EVENT_TYPES, SURVEY_EXTRAS, SURVEY_SETTINGS, forSetting, SURVEY_MEASURES, SURVEY_PHOTOS, SURVEY_SECTIONS, SurveyCheck, SurveyItem, SurveyRequirement,
+  SURVEY_EVENT_TYPES, SURVEY_EXTRAS, SURVEY_SETTINGS, forSetting, SURVEY_MEASURES, SURVEY_SECTIONS, SurveyCheck, SurveyItem, SurveyRequirement,
   parseJson, printSurvey, readRequirementFile, surveyLink, surveyProgress,
 } from "../survey";
 import { cautionGroups } from "../surveyCautions";
+import { SurveyPhotoPanel } from "./SurveyPhotoPanel";
 
 const SECTION_NAMES = SURVEY_SECTIONS.map(s => s.title);
 
@@ -117,6 +118,7 @@ function SurveyCard({ project, survey, open, onToggle, reload, nameOf }: { proje
   const toast = useToast();
   const sc = useSurveyChecks(survey.id, survey.checks, survey.updated_at);
   const { checks } = sc;
+  const [photoReady,setPhotoReady] = useState(false);
   const loaded = useRef({ requirements: survey.requirements || "", conclusion: survey.conclusion || "", risks: survey.risks || "", next_steps: survey.next_steps || "" });
   const [reqs, setReqs] = useState<SurveyRequirement[]>(() => parseJson(survey.requirements, []));
   const [concl, setConcl] = useState({ conclusion: survey.conclusion || "", risks: survey.risks || "", next_steps: survey.next_steps || "" });
@@ -251,8 +253,7 @@ function SurveyCard({ project, survey, open, onToggle, reload, nameOf }: { proje
               <table className="svy-table"><tbody>{g.items.map(i => rowFor(i))}</tbody></table>
             </div>
           ))}
-          <h3>必拍照片（{forSetting(SURVEY_PHOTOS, setting).length} 張）</h3>
-          <table className="svy-table"><tbody>{forSetting(SURVEY_PHOTOS, setting).map(i => rowFor(i))}</tbody></table>
+          <SurveyPhotoPanel key={survey.id} survey={survey} onReadyChange={setPhotoReady} />
           <h3>必量尺寸（{forSetting(SURVEY_MEASURES, setting).length} 項・cm）</h3>
           <table className="svy-table"><tbody>{forSetting(SURVEY_MEASURES, setting).map(i => rowFor(i))}</tbody></table>
           <h3>依活動類型加拍／加量（有才勾）</h3>
@@ -272,7 +273,7 @@ function SurveyCard({ project, survey, open, onToggle, reload, nameOf }: { proje
           <div className="svy-actions">
             <div className="svy-btns">
               <button className="btn primary" onClick={saveAll} disabled={busy || !dirty}>{dirty ? "儲存結論" : sc.saving ? "勾選儲存中…" : "已儲存（勾選會自動存）"}</button>
-              {survey.status !== "已完成" && <button className="btn" onClick={() => setStatus("已完成")} disabled={busy}>場勘完成</button>}
+              {survey.status !== "已完成" && <button className="btn" onClick={() => setStatus("已完成")} title={photoReady?"":"請先補齊必拍照片"} disabled={busy||!photoReady}>場勘完成</button>}
               {survey.status === "已完成" && <button className="btn" onClick={() => setStatus("已排定")} disabled={busy}>改回已排定</button>}
             </div>
             <button className="btn danger-link" onClick={remove} disabled={busy}>刪除這次場勘</button>

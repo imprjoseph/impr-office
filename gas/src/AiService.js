@@ -140,7 +140,7 @@ const AiService = {
     // 文字類 AI 可在系統設定 ai_text_provider 切換 DeepSeek 或 Claude（生圖固定用 GPT）
     const o0 = opts || {};
     // 附 PDF（例如需求書）只有 Claude 讀得懂；設成 DeepSeek 時仍用 Claude 讀檔
-    if (aiTextProvider_() === 'deepseek' && !o0.document && !o0.claudeOnly) return callDeepSeek_(model === CLAUDE_SUMMARY_MODEL_, system, prompt, maxTokens, kind, projectId, ctx, opts);
+    if (aiTextProvider_() === 'deepseek' && !o0.document && !o0.images && !o0.claudeOnly) return callDeepSeek_(model === CLAUDE_SUMMARY_MODEL_, system, prompt, maxTokens, kind, projectId, ctx, opts);
     const o = opts || {};
     const key = prop_('ANTHROPIC_API_KEY');
     if (!key) throw new AppError(ERROR_CODES.VALIDATION, '尚未設定 Claude API 金鑰，請管理者在 Apps Script 的指令碼屬性加上 ANTHROPIC_API_KEY');
@@ -151,7 +151,7 @@ const AiService = {
       system,
       messages: [{ role: 'user', content: o.document
         ? [{ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: o.document } }, { type: 'text', text: prompt }]
-        : prompt }],
+        : o.images ? o.images.map(im=>({type:'image',source:{type:'base64',media_type:im.mediaType,data:im.base64}})).concat([{type:'text',text:prompt}]) : prompt }],
       output_config: { effort: o.effort || (model === CLAUDE_SUMMARY_MODEL_ ? 'low' : 'medium') },
     };
     if (o.tools) body.tools = o.tools;

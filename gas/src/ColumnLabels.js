@@ -41,6 +41,7 @@ const COLUMN_LABELS_ = {
     location: '地點', summary: '摘要', decisions: '決議', next_meeting_date: '下次開會' },
   budget_lines: { project_id: '專案', category: '科目', item: '項目', quote_amount: '報價', cost_estimate: '預估成本', cost_actual: '實際成本',
     supplier_id: '供應商', source: '來源', note: '備註', spec: '規格', description: '說明', unit_price: '單價', quantity: '數量', unit: '單位', discount_price: '優惠價' },
+  survey_photos: { survey_id: '場勘', slot: '拍攝項目', doc_id: '私人照片文件', image_key: '照片索引', sha: '重複檢核', file_name: '檔名', width: '寬度px', height: '高度px', bytes: '大小bytes', note: '備註' },
   site_surveys: { project_id: '專案', survey_date: '場勘日期', location: '場勘地點', venue_address: '場地地址', venue_contact: '場地窗口／電話',
     surveyor_accounts: '場勘人員', event_type: '活動類型', est_attendance: '預估人數', requirement_file: '需求書檔名', requirements: '需求書特別需求',
     checks: '檢核結果', conclusion: '結論', risks: '主要風險', next_steps: '下一步', status: '狀態', printed_at: '列印時間', printed_by: '列印人',
