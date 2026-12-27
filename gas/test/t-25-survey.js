@@ -56,6 +56,26 @@ module.exports = (test, { assert }) => {
     assert.throws(() => call('pt1', 'survey.unprinted'));
   });
 
+  test('[場勘] 一案兩個地點：清單分開勾、分開印；只印一個仍提醒另一個；勾選頁列出兩個地點', ({ call }) => {
+    const { project } = call('hazel', 'project.create', { record: { name: '兩地案', start_date: day(30) } });
+    const mk = (location, venue_setting, n) => call('hazel', 'survey.create', { project_id: project.id, record: { survey_date: day(n), location, venue_setting,
+      requirements: [{ section: '視聽、電力與網路', item: '直播', detail: '雙機位' }] } });
+    const b = mk('大安森林公園', '室外', 6);
+    const a = mk('集思會議中心', '室內', 4);
+    assert.notStrictEqual(a.task_id, b.task_id);
+    call('amy', 'survey.setCheck', { id: a.id, key: 'r0', value: { state: 'ok' } });
+    const got = call('amy', 'survey.get', { id: b.id });
+    assert.ok(!got.survey.checks);
+    assert.deepStrictEqual(got.places.map(x => x.location), ['集思會議中心', '大安森林公園']);
+    const row = () => call('amy', 'survey.unprinted').find(x => x.project_id === project.id);
+    assert.deepStrictEqual(row().locations, ['集思會議中心', '大安森林公園']);
+    assert.strictEqual(row().survey_date, day(4));
+    call('amy', 'survey.markPrinted', { id: a.id });
+    assert.deepStrictEqual(row().locations, ['大安森林公園']);
+    call('amy', 'survey.markPrinted', { id: b.id });
+    assert.strictEqual(row(), undefined);
+  });
+
   test('[場勘] 需求書：PDF 交給 Claude 讀（附檔案）、只回建議；分類不對歸到紀錄與下一步；非 PDF、太大、太短擋下', (env) => {
     const { call, properties, aiCalls } = env;
     properties.ANTHROPIC_API_KEY = 'test-key';

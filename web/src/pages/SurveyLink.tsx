@@ -9,20 +9,22 @@ import { SURVEY_EXTRAS, SURVEY_MEASURES, SURVEY_PHOTOS, SURVEY_SECTIONS, SurveyC
 import { cautionGroups } from "../surveyCautions";
 import { useSurveyChecks } from "./Survey";
 
+type Place = { id: string; location: string; survey_date: string; status: string };
+
 export function SurveyLink({ id }: { id: string }) {
-  const [data, setData] = useState<{ survey: any; project: any } | null>(null);
+  const [data, setData] = useState<{ survey: any; project: any; places?: Place[] } | null>(null);
   const [error, setError] = useState("");
   useEffect(() => { call<any>("survey.get", { id }).then(setData, e => setError(e.message)); }, [id]);
   if (error) return <p className="error">{error}</p>;
   if (!data) return <p className="muted">讀取中…</p>;
-  return <Checklist survey={data.survey} project={data.project} />;
+  return <Checklist survey={data.survey} project={data.project} places={data.places || []} />;
 }
 
 const STATES: { v: SurveyCheck["state"]; label: string; title: string }[] = [
   { v: "ok", label: "☑", title: "已確認" }, { v: "pending", label: "⚑", title: "待確認" }, { v: "na", label: "—", title: "不適用" },
 ];
 
-function Checklist({ survey, project }: { survey: any; project: any }) {
+function Checklist({ survey, project, places }: { survey: any; project: any; places: Place[] }) {
   const { nameOf } = useLookups();
   const sc = useSurveyChecks(survey.id, survey.checks, survey.updated_at);
   const [reqs, setReqs] = useState<SurveyRequirement[]>(() => parseJson(survey.requirements, []));
@@ -64,6 +66,12 @@ function Checklist({ survey, project }: { survey: any; project: any }) {
 
   return (
     <div className="svl">
+      {places.length > 1 && (
+        <nav className="svl-places" aria-label="這個專案的場勘地點">
+          {places.map(p => <a key={p.id} href={"#/survey/" + p.id} className={"btn" + (p.id === survey.id ? " on" : "")} aria-current={p.id === survey.id ? "page" : undefined}>
+            {p.location}<small>{p.survey_date.slice(5).replace("-", "/")}{p.status === "已完成" ? "・已完成" : ""}</small></a>)}
+        </nav>
+      )}
       <section className="card">
         <h2>場勘：{survey.location}</h2>
         <p className="muted">{project.name}{project.code ? "（" + project.code + "）" : ""}・{String(survey.survey_date).replace(/-/g, "/")}・{setting || "室內／室外未選"}</p>

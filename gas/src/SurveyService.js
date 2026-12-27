@@ -181,7 +181,8 @@ const SurveyService = {
         const pending = list.filter(s => !s.printed_at && s.status === '已排定');
         if (list.length && !pending.length) return null;
         return { project_id: p.id, name: p.name, code: p.code, pm_account: p.pm_account, start_date: p.start_date || null,
-          survey_date: pending.length ? pending[0].survey_date : null, reason: list.length ? '場勘表還沒印' : '還沒排場勘' };
+          survey_date: pending.length ? pending.map(s => s.survey_date).sort()[0] : null, reason: list.length ? '場勘表還沒印' : '還沒排場勘',
+          locations: sortBy_(pending, 'survey_date').map(s => s.location) };
       }).filter(Boolean)
       .sort((a, b) => String(a.survey_date || a.start_date || '9999').localeCompare(String(b.survey_date || b.start_date || '9999')));
   },
@@ -241,7 +242,10 @@ function surveyRoutes_() {
       const s = repo_('site_surveys').findById(requireString_(p, 'id'));
       if (!s) throw new AppError(ERROR_CODES.NOT_FOUND, '找不到場勘');
       const pr = repo_('projects').findById(s.project_id) || {};
-      return { survey: s, project: { id: pr.id, name: pr.name, code: pr.code, venue: pr.venue, start_date: pr.start_date, project_type: pr.project_type, pm_account: pr.pm_account } };
+      // 同一專案的其他地點，勾選頁可以直接切換
+      const places = SurveyService.forProject(s.project_id).filter(x => x.id === s.id || x.status !== '取消')
+        .map(x => ({ id: x.id, location: x.location, survey_date: x.survey_date, status: x.status }));
+      return { survey: s, places, project: { id: pr.id, name: pr.name, code: pr.code, venue: pr.venue, start_date: pr.start_date, project_type: pr.project_type, pm_account: pr.pm_account } };
     } },
     'survey.setCheck': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
       SurveyService.setCheck(requireString_(p, 'id'), requireString_(p, 'key'), pickAllowed_(p.value || {}, ['state', 'note'], '檢核'), ctx) },

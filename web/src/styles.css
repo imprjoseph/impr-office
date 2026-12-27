@@ -299,7 +299,7 @@ tr.pending td { opacity: .55; }
 .svl-item.flag { background: #fff6f0; }
 .svl-states { display: flex; gap: 6px; flex-wrap: wrap; }
 .svl-states .btn { min-height: 40px; flex: 1 1 0; }
-.svl-states .btn.on { background: var(--brand-2); color: #fff; border-color: transparent; }
+.svl-states .btn.on, .svl-places .btn.on { background: var(--brand-2); color: #fff; border-color: transparent; }
 .svl-item input { width: 100%; min-height: 40px; }
 .svl-filter { display: flex; gap: 6px; align-items: center; }
 .exp-alloc-row.plan { grid-template-columns: 110px minmax(110px, 160px) minmax(130px, 170px) 28px; justify-content: start; }
@@ -316,3 +316,5 @@ th .pick { margin: -9px -6px; }
 .archive-row > span { flex: 1 1 180px; }
 .archive-row label { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; cursor: pointer; }
 @media (max-width: 720px) { .archive-row > span { flex-basis: 100%; } }
+.svl-places { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.svl-places .btn { flex: 1 1 140px; min-height: 44px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; text-decoration: none; }

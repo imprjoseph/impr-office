@@ -64,7 +64,7 @@ export function SurveyBanner({ surveys, onOpen }: { surveys: any[]; onOpen: () =
   if (active.length && !unprinted.length) return null;
   return (
     <div className="banner warn" role="status">
-      <span>{active.length ? `場勘表還沒印（${unprinted[0].survey_date.replace(/-/g, "/")} ${unprinted[0].location}）。場勘前一定要印出來帶去。` : "這個專案還沒排場勘。每個專案場勘前都要印場勘表。"}</span>
+      <span>{active.length ? `場勘表還沒印（${unprinted.map(s => s.survey_date.replace(/-/g, "/") + " " + s.location).join("、")}）。場勘前一定要印出來帶去。` : "這個專案還沒排場勘。每個專案場勘前都要印場勘表。"}</span>
       <button className="btn" onClick={onOpen}>{active.length ? "前往列印" : "排定場勘"}</button>
     </div>
   );
@@ -75,24 +75,35 @@ export function Surveys({ project, surveys, reload, startNew }: { project: any; 
   const { busy, run } = useAction();
   const [creating, setCreating] = useState(!!startNew && !surveys.length);
   const [openId, setOpenId] = useState<string | null>(surveys.length === 1 ? surveys[0].id : null);
+  // 加第二個地點：日期、人員、類型沿用上一次的，地點一定要重填；需求書的特別需求可以一起帶過去（勾選結果不帶）
+  const last = surveys.filter(s => s.status !== "取消").slice(-1)[0];
+  const source = [...surveys].reverse().find(s => parseJson<SurveyRequirement[]>(s.requirements, []).length);
+  const sourceCount = source ? parseJson<SurveyRequirement[]>(source.requirements, []).length : 0;
+  const [copyReqs, setCopyReqs] = useState(true);
+  const seed = last
+    ? { survey_date: last.survey_date, surveyor_accounts: last.surveyor_accounts, event_type: last.event_type, est_attendance: last.est_attendance }
+    : { location: project.venue || "", event_type: SURVEY_EVENT_TYPES.includes(project.project_type) ? project.project_type : null,
+      venue_setting: project.project_type === "園遊會" ? "室外" : null };
+  const addLabel = last ? "＋ 加另一個地點" : "＋ 排定場勘";
   const create = async (v: any) => {
-    const r = await run(() => call<any>("survey.create", { project_id: project.id, record: v }), "已排定場勘，也加進專案工作");
+    const record = source && copyReqs ? { ...v, requirements: source.requirements, requirement_file: source.requirement_file || null } : v;
+    const r = await run(() => call<any>("survey.create", { project_id: project.id, record }), "已排定場勘，也加進專案工作");
     if (r) { setCreating(false); setOpenId(r.id); reload(); }
   };
   return (
     <>
       <div className="toolbar">
-        <button className="btn primary" onClick={() => setCreating(true)}>＋ 排定場勘</button>
-        <span className="muted">排定後會在「工作」加一項場勘（截止日＝場勘日）。場勘前請先印場勘表帶去。</span>
+        <button className="btn primary" onClick={() => setCreating(true)}>{addLabel}</button>
+        <span className="muted">一個地點一份清單，有兩個地點就加兩次，分開勾選、分開列印。排定後會在「工作」加一項場勘。</span>
       </div>
       {!surveys.length && <Empty text="還沒有場勘。按「排定場勘」填場勘日期與地點。" />}
       {surveys.map(s => (
         <SurveyCard key={s.id} project={project} survey={s} open={openId === s.id} onToggle={() => setOpenId(openId === s.id ? null : s.id)} reload={reload} nameOf={lk.nameOf} />
       ))}
       {creating && (
-        <Modal title="排定場勘" onClose={() => setCreating(false)}>
-          <RecordForm fields={SURVEY_FIELDS} seed={{ location: project.venue || "", event_type: SURVEY_EVENT_TYPES.includes(project.project_type) ? project.project_type : null,
-            venue_setting: project.project_type === "園遊會" ? "室外" : null }}
+        <Modal title={last ? "加另一個場勘地點" : "排定場勘"} onClose={() => setCreating(false)}>
+          <RecordForm fields={SURVEY_FIELDS} seed={seed}
+            extra={source && <label className="svl-filter"><input type="checkbox" checked={copyReqs} onChange={e => setCopyReqs(e.target.checked)} /> 帶入「{source.location}」的需求書特別需求（{sourceCount} 項）</label>}
             onSubmit={create} onCancel={() => setCreating(false)} busy={busy} submitLabel="排定場勘" />
         </Modal>
       )}

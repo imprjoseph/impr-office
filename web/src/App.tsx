@@ -160,7 +160,7 @@ function Shell() {
     switch (route) {
       case "": return <Dashboard />;
       case "projects": return id ? <ProjectDetail key={id + (sub || "")} id={id} start={sub} /> : <ProjectList />;
-      case "survey": return id ? <SurveyLink id={id} /> : <ProjectList />;
+      case "survey": return id ? <SurveyLink key={id} id={id} /> : <ProjectList />;
       case "tenders": return <Tenders />;
       case "meetings": return <MeetingsPage />;
       case "public-tenders": return <PublicTenders />;
