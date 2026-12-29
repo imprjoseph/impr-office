@@ -75,16 +75,30 @@ function ensureTemplateSeed_() {
   setProp_('TEMPLATE_SEED_VERSION', TEMPLATE_SEED_VERSION_);
 }
 
+/** 現有專案分次列的進度會議併成一項：只跑一次。 */
+function ensureProgressMerge_() {
+  if (prop_('PROGRESS_MEETINGS_MERGED')) return;
+  let result;
+  // 這是順便整理資料，出錯也不能擋住同仁用系統；記下原因，不每次重試
+  try { result = withScriptLock_(() => mergeProgressMeetings_()) + ' 案'; }
+  catch (e) {
+    if (e && e.code === ERROR_CODES.LOCK) return; // 剛好有人在存檔，下一次請求再做
+    console.error('進度會議合併失敗', e && e.stack); result = '失敗：' + (e && e.message);
+  }
+  setProp_('PROGRESS_MEETINGS_MERGED', todayIso_() + '，' + result);
+}
+
 // 簽章只跟程式有關，算一次就好（每個請求都要比對）。
 let schemaSignatureMemo_ = null;
 
 function ensureSchema_() {
   const signature = schemaSignatureMemo_ || (schemaSignatureMemo_ = schemaSignature_());
-  if (prop_('SCHEMA_SIGNATURE') === signature) { ensureTemplateSeed_(); ensureInventoryCategoryNames_(); return false; }
+  if (prop_('SCHEMA_SIGNATURE') === signature) { ensureTemplateSeed_(); ensureInventoryCategoryNames_(); ensureProgressMerge_(); return false; }
   // 升級時補欄位，也補新加入的設定值（只補沒有的，不動管理者改過的）
   withScriptLock_(() => { setupSheets(); seedSettings_(); });
   setProp_('SCHEMA_SIGNATURE', signature);
   ensureInventoryCategoryNames_();
+  ensureProgressMerge_();
   return true;
 }
 

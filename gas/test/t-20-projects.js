@@ -492,4 +492,42 @@ module.exports = (test, { assert }) => {
     const cand = call('hazel', 'plan.candidates', { project_id: b.id }).items.filter(i => /進度會議/.test(i.title) && !/歸檔/.test(i.title));
     assert.strictEqual(cand.length, 1);
   });
+
+  test('[進度會議] 現有專案併成一項：日期、狀態、負責人、重點、進度都留在同一項；取消與會議交辦的不動；只跑一次；其他專案不受影響', ({ app, call, properties }) => {
+    const mk = name => call('hazel', 'project.create', { record: { name, start_date: '2027-05-31' } }).project;
+    const add = (p, record) => call('hazel', 'task.create', { project_id: p.id, record });
+    const a = mk('三次'), b = mk('一次'), c = mk('都完成');
+    const t30 = add(a, { title: '進度會議（T-30）', due_date: '2027-05-01', status: '已完成', note: '完成判斷：會議紀錄與待辦更新\n提醒：檢視紅黃燈', progress_note: '已開' });
+    add(a, { title: '進度會議（T-14）', due_date: '2027-05-17', owner_account: 'amy', note: '確認硬體', priority: '關鍵', next_step: '約廠商' });
+    const t7 = add(a, { title: '進度會議（T-7）', due_date: '2027-05-24', note: '鎖定流程' });
+    add(a, { title: '進度會議（T-3）', due_date: '2027-05-28', status: '取消' }); add(a, { title: '簽約' });
+    const only = add(b, { title: '進度會議（T-7）', due_date: '2027-05-24', note: '原樣' });
+    ['T-30', 'T-7'].forEach(x => add(c, { title: '進度會議（' + x + '）', due_date: '2027-05-01', status: '已完成' }));
+    delete properties.PROGRESS_MEETINGS_MERGED;
+    const get = p => call('hazel', 'project.get', { id: p.id }).tasks;
+    const live = get(a).filter(t => /進度會議/.test(t.title) && t.status !== '取消');
+    assert.strictEqual(live.length, 1);
+    const m = live[0];
+    assert.deepStrictEqual([m.id, m.title, m.due_date, m.status, m.priority, m.owner_account, m.progress_note, m.next_step], [t7.id, '進度會議', '2027-05-24', '進行中', '關鍵', 'amy', '已開', '約廠商']);
+    assert.match(m.note, /^各次重點\n・T-30（2027-05-01，已完成.*）：檢視紅黃燈\n・T-14（2027-05-17.*）：確認硬體\n・T-7（2027-05-24.*）：鎖定流程$/);
+    assert.strictEqual(get(a).length, 3, '取消的與其他工作還在');
+    assert.deepStrictEqual([get(b)[0].title, get(b)[0].note, get(b)[0].updated_at], [only.title, '原樣', only.updated_at]);
+    const done = get(c); assert.deepStrictEqual([done.length, done[0].status], [1, '已完成']);
+    assert.ok(app.repo_('project_tasks').findAll({ includeDeleted: true }).some(t => t.id === t30.id), '原資料列還在，可以救回');
+    assert.match(properties.PROGRESS_MEETINGS_MERGED, /2 案/);
+    assert.strictEqual(call('boss', 'audit.list').filter(x => x.action === 'task.mergeProgress').length, 2);
+    // 合併出錯不能擋住大家用系統
+    delete properties.PROGRESS_MEETINGS_MERGED;
+    const tasks = app.repo_('project_tasks').constructor.prototype, real = tasks.writeMany_;
+    add(c, { title: '進度會議（T-1）', due_date: '2027-05-30' });
+    delete properties.PROGRESS_MEETINGS_MERGED;
+    add(c, { title: '進度會議（T-2）', due_date: '2027-05-29' });
+    delete properties.PROGRESS_MEETINGS_MERGED;
+    tasks.writeMany_ = () => { throw new Error('寫不進去'); };
+    try { assert.ok(get(c).length > 1); } finally { tasks.writeMany_ = real; }
+    assert.match(properties.PROGRESS_MEETINGS_MERGED, /失敗：寫不進去/);
+    // 之後同仁自己再加的不會被併
+    add(b, { title: '進度會議（T-1）', due_date: '2027-05-30' });
+    assert.strictEqual(get(b).length, 2);
+  });
 };

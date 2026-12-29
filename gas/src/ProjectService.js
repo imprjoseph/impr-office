@@ -741,6 +741,11 @@ function taskKey_(title) {
   return /^(第[一二三四五六七八九十0-9]+次)?進度會議([（(](T[-－–]?[0-9]+|第[^）)]+次)[）)])?$/i.test(t) ? '進度會議' : normName_(title);
 }
 
+/** 備註裡的重點：完成判斷是通用的不帶，多行併成一行。 */
+function meetingFocus_(note) {
+  return String(note || '').split('\n').map(x => x.trim().replace(/^提醒：/, '').replace(/^・/, '')).filter(x => x && x !== '各次重點' && !/^完成判斷：/.test(x)).join('；');
+}
+
 /** 整批加入時，好幾次進度會議併成一項：截止日取最後一次，各次的時間與重點寫在備註。 */
 function foldProgressMeetings_(tasks) {
   const list = tasks.filter(t => taskKey_(t.title) === '進度會議');
@@ -748,11 +753,60 @@ function foldProgressMeetings_(tasks) {
   const byDue = list.slice().sort((a, b) => String(a.due_date || '').localeCompare(String(b.due_date || '')));
   const lines = byDue.map(t => {
     const inner = /[（(]([^）)]*)[）)]/.exec(t.title);
-    const focus = String(t.note || '').split('\n').filter(x => x.trim() && !/^完成判斷：/.test(x)).map(x => x.replace(/^提醒：/, '')).join('；');
+    const focus = meetingFocus_(t.note);
     return '・' + (inner ? inner[1] : t.due_date || t.title) + (focus ? '：' + focus : '');
   });
   const one = Object.assign({}, byDue[byDue.length - 1], { title: '進度會議', note: '各次重點\n' + lines.join('\n') });
   return tasks.filter(t => list.indexOf(t) === -1 || t === list[0]).map(t => (t === list[0] ? one : t));
+}
+
+/**
+ * 現有專案裡分次列的進度會議併成一項（升級時跑一次，見 ensureProgressMerge_）。
+ * 留截止日最晚的那項；各次的日期、狀態、負責人、重點寫進備註，進度與卡關也帶過來。其餘是邏輯刪除，資料列還在。
+ * 取消的、會議紀錄裡交辦的不動。更新與刪除一次寫入，不會只做一半。
+ */
+function mergeProgressMeetings_() {
+  const repo = repo_('project_tasks');
+  const groups = {};
+  repo.findAll().forEach(t => {
+    if (t.status === '取消' || t.meeting_id || taskKey_(t.title) !== '進度會議') return;
+    (groups[t.project_id] = groups[t.project_id] || []).push(t);
+  });
+  const isDone = t => TASK_DONE_STATUSES_.indexOf(t.status) !== -1;
+  const patches = {}, detail = [];
+  Object.keys(groups).filter(id => groups[id].length > 1).forEach(projectId => {
+    const list = groups[projectId].slice().sort((a, b) => String(a.due_date || '').localeCompare(String(b.due_date || '')));
+    const keep = list[list.length - 1], open = list.filter(t => !isDone(t));
+    const label = t => { const m = /[（(]([^）)]*)[）)]/.exec(t.title); return m ? m[1] : /^第.+次/.test(t.title) ? t.title.replace(/進度會議.*/, '') : t.code || '進度會議'; };
+    const owners = list.map(t => t.owner_account).filter((x, i, all) => x && all.indexOf(x) === i);
+    const nameOf = account => { const p = PeopleService.byAccount(account); return (p && p.name) || account; };
+    const join = (field, from) => { const has = from.filter(t => t[field]); return !has.length ? null : has.length === 1 ? has[0][field] : has.map(t => label(t) + '：' + t[field]).join('\n'); };
+    const started = open.filter(t => t.status !== '未開始');
+    const latest = field => list.map(t => t[field]).filter(Boolean).map(String).sort().pop() || null;
+    patches[keep.id] = {
+      title: '進度會議',
+      status: !open.length ? '已完成' : open.some(t => t.status === '卡關') ? '卡關' : started.length ? started[0].status : open.length < list.length ? '進行中' : '未開始',
+      done_at: open.length ? null : latest('done_at'), last_update_at: latest('last_update_at'),
+      start_date: list.map(t => t.start_date).filter(Boolean).map(String).sort()[0] || null,
+      priority: TASK_PRIORITIES.find(p => list.some(t => t.priority === p)) || keep.priority,
+      owner_account: (open[0] && open[0].owner_account) || keep.owner_account || owners[0] || null,
+      assistant_account: keep.assistant_account || (list.find(t => t.assistant_account) || {}).assistant_account || null,
+      progress_note: join('progress_note', list), next_step: join('next_step', open), blocker: join('blocker', open), waiting_on: join('waiting_on', open),
+      note: '各次重點\n' + list.map(t => {
+        const facts = [t.due_date, t.status === '未開始' ? '' : t.status, owners.length > 1 && t.owner_account ? nameOf(t.owner_account) : ''].filter(Boolean).join('，');
+        const focus = meetingFocus_(t.note);
+        return '・' + label(t) + (facts ? '（' + facts + '）' : '') + (focus ? '：' + focus : '');
+      }).join('\n'),
+    };
+    list.forEach(t => { if (t !== keep) patches[t.id] = { is_deleted: true }; });
+    detail.push({ project_id: projectId, keep: keep.id, merged: list.filter(t => t !== keep).map(t => t.id) });
+  });
+  if (detail.length) {
+    repo.writeMany_(patches, 'system');
+    // 一格放得下的長度有限，一案記一筆
+    repo_('audit_log').insertMany(detail.map(d => ({ action: 'task.mergeProgress', entity: 'projects', entity_id: d.project_id, detail: JSON.stringify(d) })), 'system');
+  }
+  return detail.length;
 }
 
 function taskFromTemplate_(project, t) {
