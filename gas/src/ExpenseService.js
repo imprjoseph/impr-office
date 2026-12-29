@@ -73,16 +73,17 @@ const ExpenseService = {
     return this.transition_(id, expected, ctx, e => {
       if (e.claimant_account !== ctx.account) throw new AppError(ERROR_CODES.FORBIDDEN, '只有申請人可以送出');
       requireFrom_(e, [EXPENSE_STATUS.DRAFT, EXPENSE_STATUS.REJECTED]);
-      if (!e.receipt_date) throw new AppError(ERROR_CODES.VALIDATION, '請填費用日期');
       resolvePrepay_(e, e.id, e.claimant_account); // 存草稿後可能又有別筆請了同一筆預付的後續款，送出前再對一次
       const items = expenseItems_(e);
       if (items) items.forEach((it, i) => {
         if (EXPENSE_PERSON_METHODS_.indexOf(it.pay_method) !== -1 && !it.payer_account) {
           throw new AppError(ERROR_CODES.VALIDATION, '第 ' + (i + 1) + ' 列「' + it.pay_method + '」請選是哪位同仁');
         }
+        if (!it.date && !e.receipt_date) throw new AppError(ERROR_CODES.VALIDATION, '第 ' + (i + 1) + ' 列請填費用日期');
         if (!it.voucher_type) throw new AppError(ERROR_CODES.VALIDATION, '第 ' + (i + 1) + ' 列請選憑證（發票、收據…）');
         if (it.pay_method === '暫借款' && !it.advance_date) throw new AppError(ERROR_CODES.VALIDATION, '第 ' + (i + 1) + ' 列「暫借款」請填暫支日期');
       });
+      if (!items && !e.receipt_date) throw new AppError(ERROR_CODES.VALIDATION, '請填費用日期');
       const vendor = items ? items.some(it => it.pay_method === '付給廠商') : isVendorPayee_(e.payee);
       if (vendor && !e.supplier_id && !e.payee_name) throw new AppError(ERROR_CODES.VALIDATION, '付給廠商請選廠商，或填付款對象名稱');
       // 清單裡沒有的付款對象：同名的對上，沒有就新增一筆供應商，下次可以直接選
@@ -336,6 +337,7 @@ const round2_ = n => Math.round(Number(n) * 100) / 100;
  * - 每列 總額 = 數量 × 單價（四捨五入到元），也可以只填總額。
  * - 有預付的列：數量 × 單價是總額，amount 是本次支付（成本、分攤、付款都以本次支付計），見 normalizePrepay_。
  * - 每列的 alloc 是分攤到哪些專案：沒有分攤就是整列算給該列的專案；分攤金額加總必須等於該列總額。
+ * - 表頭 receipt_date = 各列費用日期裡最早的。
  * - 表頭 amount = 明細加總；只有一個專案時 project_id 就是它，多個專案時空白（成本以分攤計）。
  */
 function normalizeExpense_(data, claimant) {
@@ -360,6 +362,9 @@ function normalizeExpense_(data, claimant) {
     const person = EXPENSE_PERSON_METHODS_.indexOf(payMethod) !== -1;
     const advanceDate = payMethod === '暫借款' && r.advance_date ? String(r.advance_date).slice(0, 10) : null;
     if (advanceDate && !/^\d{4}-\d{2}-\d{2}$/.test(advanceDate)) throw new AppError(ERROR_CODES.VALIDATION, label + '暫支日期格式錯誤');
+    // 費用日期各列自己填；舊版畫面只送表頭那個，就用表頭的
+    const date = String(r.date || data.receipt_date || '').slice(0, 10) || null;
+    if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new AppError(ERROR_CODES.VALIDATION, label + '費用日期格式錯誤');
     // 分攤：沒填就整列算給 project_id
     let alloc = (Array.isArray(r.alloc) ? r.alloc : []).filter(a => a && (a.project_id || num(a.amount)));
     if (!alloc.length) alloc = r.project_id ? [{ project_id: r.project_id, budget_line_id: r.budget_line_id || null, amount }] : [];
@@ -375,7 +380,7 @@ function normalizeExpense_(data, claimant) {
       alloc[alloc.length - 1].amount = round2_(alloc[alloc.length - 1].amount + amount - total);
     }
     return {
-      item: String(r.item).trim(), quantity, unit_price: unitPrice, unit: r.unit || null, amount,
+      date, item: String(r.item).trim(), quantity, unit_price: unitPrice, unit: r.unit || null, amount,
       note: r.note ? String(r.note).trim() : null,
       pay_method: payMethod, payer_account: person ? (r.payer_account || claimant || null) : null, advance_date: advanceDate,
       voucher_type: r.voucher_type || null, voucher_no: r.voucher_no ? String(r.voucher_no).trim() : null,
@@ -387,6 +392,7 @@ function normalizeExpense_(data, claimant) {
   const cats = items.map(it => it.item).filter((c, i, arr) => arr.indexOf(c) === i);
   const methods = items.map(it => it.pay_method).filter((c, i, arr) => arr.indexOf(c) === i);
   const vouchers = items.map(it => it.voucher_no).filter(Boolean);
+  const dates = items.map(it => it.date).filter(Boolean).sort();
   return Object.assign({}, data, {
     items: JSON.stringify(items),
     amount: items.reduce((s, it) => s + it.amount, 0),
@@ -395,6 +401,7 @@ function normalizeExpense_(data, claimant) {
     category: cats.length === 1 ? cats[0] : cats[0] + ' 等 ' + cats.length + ' 項',
     description: String(data.description || '').trim() || (cats.slice(0, 3).join('、') + (cats.length > 3 ? '…' : '')),
     payee: methods.length === 1 ? ({ '同仁代墊': '代墊（付給我）', '公司刷卡': '公司卡支付', '付給廠商': '付給廠商' }[methods[0]] || null) : null,
+    ...(dates.length ? { receipt_date: dates[0] } : {}),
     receipt_no: vouchers.length ? vouchers.join('、') : (data.receipt_no || null),
   });
 }
@@ -460,7 +467,7 @@ function resolvePrepay_(data, selfId, account) {
 
 function pickDerived_(e) {
   return { items: e.items, amount: e.amount, project_id: e.project_id, budget_line_id: e.budget_line_id, category: e.category,
-    description: e.description, payee: e.payee, receipt_no: e.receipt_no };
+    description: e.description, payee: e.payee, receipt_no: e.receipt_no, receipt_date: e.receipt_date };
 }
 
 /**

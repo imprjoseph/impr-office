@@ -357,4 +357,21 @@ module.exports = (test, { assert }) => {
     call('acc', 'expense.markPrinted', { ids: [h.id], printed: false });
     assert.ok(!call('acc', 'expense.list', { scope: 'all' }).find(e => e.id === h.id).printed_at);
   });
+
+  test('[請款] 費用日期各列分開填：表頭取最早的；舊畫面只送表頭日期也能用；沒日期不能送出；格式錯擋下', ({ app, call }) => {
+    setup(call);
+    const row = (date, extra) => Object.assign({ date, item: '交通', quantity: 1, unit_price: 100, pay_method: '同仁代墊', voucher_type: '發票' }, extra);
+    const mk = (items, extra) => call('amy', 'expense.create', { record: Object.assign({ items }, extra) });
+    const dates = e => (typeof e.items === 'string' ? JSON.parse(e.items) : e.items).map(x => x.date);
+    const a = mk([row('2026-12-20'), row('2026-12-03')]);
+    assert.strictEqual(JSON.stringify([a.receipt_date, dates(a)]), JSON.stringify(['2026-12-03', ['2026-12-20', '2026-12-03']]));
+    const b = call('amy', 'expense.update', { id: a.id, expectedUpdatedAt: a.updated_at, patch: { items: [row('2026-12-20'), row('2026-12-08')] } });
+    assert.strictEqual(b.receipt_date, '2026-12-08');
+    assert.strictEqual(call('amy', 'expense.submit', { id: b.id, expectedUpdatedAt: b.updated_at }).status, 'submitted');
+    const old = mk([row(undefined)], { receipt_date: '2026-11-05' });
+    assert.strictEqual(JSON.stringify([old.receipt_date, dates(old)]), JSON.stringify(['2026-11-05', ['2026-11-05']]));
+    assert.throws(() => mk([row('12/3')]), /第 1 列費用日期格式錯誤/);
+    const none = mk([row(undefined)], { receipt_date: null });
+    assert.throws(() => call('amy', 'expense.submit', { id: none.id, expectedUpdatedAt: none.updated_at }), /第 1 列請填費用日期/);
+  });
 };

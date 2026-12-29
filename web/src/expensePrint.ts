@@ -6,7 +6,7 @@ export interface PrintPrepay { total: number; prior: number; refs: { id: string;
 /** 一列：一個案子的一個項目。一項分攤到多個專案時，每個專案各一列；預付資料只放在第一列，合計才不會重複。 */
 export interface PrintLine { key: string; date: string; code: string; project: string; item: string; note?: string | null; amount: number; prepay?: PrintPrepay | null; cont?: boolean; rowTotal: number }
 export interface PrintClaim {
-  description: string; claimant: string; status: string; claimDate: string; receiptDate: string; supplier?: string; approver?: string; draft?: boolean;
+  description: string; claimant: string; status: string; claimDate: string; supplier?: string; approver?: string; draft?: boolean;
   lines: PrintLine[]; pays: { label: string; amount: number }[];
 }
 
@@ -33,7 +33,7 @@ function claimDoc(claims: PrintClaim[], range?: string): TableDoc {
     const key = r.code + "|" + r.project, cur = byProject.get(key) || { code: r.code, project: r.project, amount: 0 };
     cur.amount += r.amount; byProject.set(key, cur);
   });
-  const cols: Col[] = [{ label: "日期", w: 14 }, { label: "案件編號", w: 13 }, { label: "案名", w: 20 }, { label: "項目", w: 18 },
+  const cols: Col[] = [{ label: "費用日期", w: 14 }, { label: "案件編號", w: 13 }, { label: "案名", w: 20 }, { label: "項目", w: 18 },
     ...(one ? [] : [{ label: "請款人", w: 9 }]),
     ...(pre ? [{ label: "總額", w: 11, num: true }, { label: "已預付", w: 11, num: true }, { label: "本次支付", w: 11, num: true }, { label: "尚未支付", w: 11, num: true }] : [{ label: "金額", w: 12, num: true }])];
   const now = new Date(), today = now.getFullYear() + "/" + String(now.getMonth() + 1).padStart(2, "0") + "/" + String(now.getDate()).padStart(2, "0");
@@ -55,7 +55,7 @@ function claimDoc(claims: PrintClaim[], range?: string): TableDoc {
   return {
     title: "請款彙總表", subtitle: one ? one.description : (range || "") + "　共 " + claims.length + " 筆請款",
     watermark: one?.draft ? one.status : undefined,
-    meta: one ? [["請款人", one.claimant], ["請款日期", d(one.claimDate)], ["狀態", one.status + (one.approver ? "（核准：" + one.approver + "）" : "")], ["費用日期", d(one.receiptDate)],
+    meta: one ? [["請款人", one.claimant], ["請款日期", d(one.claimDate)], ["狀態", one.status + (one.approver ? "（核准：" + one.approver + "）" : "")],
       ...(one.supplier ? [["付款對象", one.supplier] as [string, string]] : [])] : [],
     cols, sections, note: rows.some(r => later.has(r.key)) ? "＊ 同一筆預付的前後請款都在表內，合計的總額、已預付、尚未支付只算一次。" : undefined,
     rows: rows.map(r => [c(d(r.date)), c(r.code || "—"), c(r.project), c(r.item, r.note !== r.item ? r.note : ""), ...(one ? [] : [c(r.claimant)]),
