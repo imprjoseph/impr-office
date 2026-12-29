@@ -147,7 +147,9 @@ const TABLES = {
     'claim_date:date, ' +
     // 分次付款：pay_plan 預計怎麼付（JSON：類別、金額、預計日期）；payments 實際付款紀錄（JSON）；paid_amount 累計已付。
     // 全部付完才是 paid；沒付完維持 approved。parent_id：續前筆請款（同一案後續再請的款，和第一筆合併看）
-    'pay_plan, payments, paid_amount:num, parent_id') },
+    'pay_plan, payments, paid_amount:num, parent_id, ' +
+    // 最近一次印彙總表（或存 PDF）的時間與人；內容改過就清掉，表示手上的紙本不是最新的
+    'printed_at:dt, printed_by') },
 
   // ---- 考勤 ----
   // punch：IN 上班 / OUT 下班；punch_time 是台北時間 HH:mm:ss，遲到早退以它判斷。

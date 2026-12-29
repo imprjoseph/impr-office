@@ -260,10 +260,11 @@ class SheetRepository {
    * 一次更新多筆：讀一次、寫一次。只給系統推導的彙總寫入用（例如供應商評分重算），
    * 不比對 expectedUpdatedAt；使用者發起的修改必須走 ServiceSupport 的樂觀鎖流程。
    * patchesById = { id: patch }
+   * keepStamp：不動 updated_at（只記「列印過」這類不影響內容的標記時用，別人開著的畫面才不會被判成衝突）。
    */
-  updateMany(patchesById, actor) {
+  updateMany(patchesById, actor, keepStamp) {
     Object.keys(patchesById).forEach(id => this.rejectSystemOrUnknownFields_(patchesById[id]));
-    return this.writeMany_(patchesById, actor);
+    return this.writeMany_(patchesById, actor, keepStamp);
   }
 
   /** 一次邏輯刪除多筆（刪專案時連帶刪工作、會議、預算科目）；讀一次、寫一次。 */
@@ -273,7 +274,7 @@ class SheetRepository {
     return this.writeMany_(patches, actor);
   }
 
-  writeMany_(patchesById, actor) {
+  writeMany_(patchesById, actor, keepStamp) {
     this.assertWritable_(actor);
     const ids = Object.keys(patchesById);
     if (!ids.length) return [];
@@ -291,7 +292,7 @@ class SheetRepository {
     const records = ids.map(id => {
       const i = rowIndexById[id];
       const current = this.toRecord_(values[i], index);
-      const merged = Object.assign({}, current, patchesById[id], {
+      const merged = Object.assign({}, current, patchesById[id], keepStamp ? {} : {
         updated_at: nextTimestamp_(current.updated_at),
         updated_by: actor,
       });

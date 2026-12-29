@@ -291,4 +291,70 @@ module.exports = (test, { assert }) => {
     assert.throws(() => go(old, 'acc', 'undoPay'), /沒有付款紀錄/);
     assert.throws(() => call('amy', 'expense.update', { id: c.id, expectedUpdatedAt: c.updated_at, patch: { parent_id: c.id } }), /自己這筆|先核准/);
   });
+
+  test('[請款預付] 每列選有預付：總額、已預付、本次支付；選前面哪一筆由系統帶金額；成本只計本次；不能超過總額或重複請', ({ call }) => {
+    const { project, line } = setup(call);
+    const row = (amount, prepay, extra) => Object.assign({ item: '音響', quantity: 2, unit_price: 50000, amount, pay_method: '付給廠商', voucher_type: '發票', project_id: project.id, budget_line_id: line.id, prepay }, extra);
+    const mk = (who, items) => call(who, 'expense.create', { record: { items, payee_name: '富立音響', description: '音響' } });
+    const go = (e, who, action, extra) => call(who, 'expense.' + action, Object.assign({ id: e.id, expectedUpdatedAt: e.updated_at }, extra));
+    const pre = e => JSON.parse(e.items)[0].prepay;
+    const cost = () => call('hazel', 'project.get', { id: project.id }).project.cost_actual_total;
+    assert.throws(() => mk('amy', [row(null, {})]), /本次支付/);
+    assert.throws(() => mk('amy', [row(100001, {})]), /超過總額/);
+    // 第一筆：總額 10 萬先付 3 萬
+    let a = mk('amy', [row(30000, {})]);
+    assert.deepStrictEqual([a.amount, pre(a).total, pre(a).prior, pre(a).kind, JSON.parse(a.items)[0].alloc[0].amount], [30000, 100000, 0, '預付款', 30000]);
+    const refA = [{ id: a.id + '#0', amount: 1 }]; // 前端送來的金額不採用
+    assert.throws(() => mk('amy', [row(20000, { refs: refA })]), /還沒核准/);
+    a = go(go(a, 'amy', 'submit'), 'mgr', 'approve');
+    assert.strictEqual(cost(), 30000, '只計本次支付');
+    assert.throws(() => mk('hazel', [row(20000, { refs: refA })]), /只能選自己/);
+    assert.throws(() => mk('amy', [row(70001, { refs: refA })]), /超過總額/);
+    assert.throws(() => mk('amy', [row(100, { refs: refA }), row(100, { refs: refA })]), /不要選兩次/);
+    let b = mk('amy', [row(20000, { refs: refA })]);
+    assert.deepStrictEqual([pre(b).prior, pre(b).refs[0].amount, pre(b).kind], [30000, 30000, '分次款']);
+    // 草稿階段兩筆都選同一筆預付；先送出的算數，另一筆送出時擋下
+    const dup = mk('amy', [row(70000, { refs: refA })]);
+    b = go(b, 'amy', 'submit');
+    assert.throws(() => go(dup, 'amy', 'submit'), /另一筆後續請款.*核准後/);
+    b = go(b, 'mgr', 'approve');
+    const refB = { id: b.id + '#0' };
+    assert.throws(() => mk('amy', [row(50000, { refs: [refB] })]), /更早的預付款/);
+    let c = go(dup, 'amy', 'update', { patch: { items: [row(50000, { refs: refA.concat(refB) })] } });
+    assert.deepStrictEqual([c.amount, pre(c).prior, pre(c).kind], [50000, 50000, '尾款']);
+    c = go(go(c, 'amy', 'submit'), 'mgr', 'approve');
+    assert.strictEqual(cost(), 100000, '三筆合計等於總額，沒有重複');
+    // 改對沖科目會重新整理明細，預付資料要留著
+    call('hazel', 'expense.setBudgetLine', { id: c.id + '#0.0', budget_line_id: null });
+    const c2 = call('amy', 'expense.list', { scope: 'mine' }).find(e => e.id === c.id);
+    assert.deepStrictEqual([c2.amount, pre(c2).prior, pre(c2).refs.length], [50000, 50000, 2]);
+    // 系統沒有紀錄的已付直接填；分攤以本次支付計
+    const other = call('hazel', 'project.create', { record: { name: '論壇' } }).project;
+    const m = mk('amy', [row(40000, { paid_manual: 60000 }, { alloc: [{ project_id: project.id, amount: 10000 }, { project_id: other.id, amount: 30000 }] })]);
+    assert.deepStrictEqual([m.amount, pre(m).prior, pre(m).kind], [40000, 60000, '尾款']);
+    // 已請全額、會計分次付款中的，不能再請一次
+    let f = mk('amy', [row(null, null)]);
+    f = go(go(go(f, 'amy', 'submit'), 'mgr', 'approve'), 'acc', 'pay', { amount: 1000 });
+    assert.throws(() => mk('amy', [row(1, { refs: [{ id: f.id + '#0' }] })]), /不用再請/);
+  });
+
+  test('[請款列印] 標記印過：不影響別人正在審的畫面；草稿不標；看不到的人不能標；退回修改後變回未列印', ({ call }) => {
+    const { project } = setup(call);
+    const mk = d => call('amy', 'expense.create', { record: { project_id: project.id, category: '交通', description: d, amount: 100 } });
+    const go = (e, who, action, extra) => call(who, 'expense.' + action, Object.assign({ id: e.id, expectedUpdatedAt: e.updated_at }, extra));
+    const a = go(mk('A'), 'amy', 'submit'), draft = mk('B');
+    const r = call('amy', 'expense.markPrinted', { ids: [a.id, draft.id] });
+    assert.deepStrictEqual(r.ids, [a.id]);
+    const find = id => call('amy', 'expense.list', { scope: 'mine' }).find(e => e.id === id);
+    assert.ok(find(a.id).printed_at && find(a.id).printed_by === 'amy');
+    assert.ok(!find(draft.id).printed_at);
+    const back = go(a, 'mgr', 'reject', { note: '補憑證' }); // 用列印前的 updated_at，不能衝突
+    assert.ok(back.printed_at);
+    assert.ok(!go(back, 'amy', 'update', { patch: { amount: 200 } }).printed_at, '內容改過要重印');
+    const h = go(call('hazel', 'expense.create', { record: { category: '交通', description: 'H', amount: 1 } }), 'hazel', 'submit');
+    assert.throws(() => call('amy', 'expense.markPrinted', { ids: [h.id] }), /找不到/);
+    call('acc', 'expense.markPrinted', { ids: [h.id] });
+    call('acc', 'expense.markPrinted', { ids: [h.id], printed: false });
+    assert.ok(!call('acc', 'expense.list', { scope: 'all' }).find(e => e.id === h.id).printed_at);
+  });
 };

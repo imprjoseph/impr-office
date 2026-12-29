@@ -215,7 +215,7 @@ tr.pending td { opacity: .55; }
 .exp-edit .w-proj { min-width: 170px; }
 .exp-edit .w-item { min-width: 110px; }
 .exp-edit .w-num { width: 64px; }
-.exp-edit .w-price { width: 92px; }
+.exp-edit .w-price { width: 92px; min-width: 112px; }
 .exp-edit .w-note { min-width: 150px; }
 .exp-edit .w-pay { min-width: 110px; }
 .exp-edit .w-voucher { min-width: 120px; }
@@ -363,3 +363,26 @@ th .pick { margin: -9px -6px; }
 .battery-row > span { flex: 1; min-width: 0; }
 .battery-row label { display: flex; align-items: center; gap: 6px; padding: 6px 4px; white-space: nowrap; }
 .battery-row input { width: 18px; height: 18px; }
+
+/* 請款明細「有預付」展開區：左右捲動明細表時固定在畫面內，手機改成直排 */
+.prepay-check { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.exp-edit .prepay-check input, .prepay .x { width: auto; }
+.prepay { display: grid; grid-template-columns: 150px minmax(260px, 1fr) 190px; gap: 8px 16px; align-items: start; }
+.prepay > p { grid-column: 1 / -1; margin: 0; font-weight: 500; }
+.prepay .field { margin: 0; }
+.prepay-ref { display: flex; align-items: center; gap: 8px; }
+.prepay-ref > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.prepay-manual { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.exp-edit .prepay-manual input { width: 120px; }
+.prepay-quick { display: flex; gap: 6px; margin-top: 6px; }
+@media (max-width: 720px) {
+  .prepay { grid-template-columns: 1fr; position: sticky; left: 30px; width: calc(100vw - 128px); }
+}
+
+/* 列印彙總表：選擇申請案 */
+.print-pick { max-height: 50vh; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); margin: 8px 0; }
+.print-row { display: flex; align-items: flex-start; gap: 10px; padding: 9px 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.print-row:last-child { border-bottom: 0; }
+.print-row input { width: auto; margin-top: 4px; }
+.print-row .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.print-tag.done { background: #e3f1e7; color: #1d6b3a; }
