@@ -55,14 +55,18 @@ call('amy', 'expense.submit', { id: e1.id, expectedUpdatedAt: e1.updated_at });
   call('amy', 'expense.submit', { id: e3.id, expectedUpdatedAt: e3.updated_at }); }
 call('hazel', 'tender.create', { record: { title: '2027 防詐宣導整合行銷', agency: '電信協會', budget_amount: 2400000, deadline_date: day(9), opening_date: day(12) } });
 call('hazel', 'dispatch.assign', { record: { account: 'pt1', project_id: b.id, start_date: day(0), end_date: day(21), role: '報到台', hourly_wage: 200 } });
-const item = call('hazel', 'inventory.create', { record: { name: '無線麥克風', category: '錄音與音響設備', quantity: 8, unit: '支', location: '倉庫 A', manager_account: 'hazel' } });
+const item = call('hazel', 'inventory.create', { record: { name: '無線麥克風', category: '錄音與音響設備', battery: '有', quantity: 8, unit: '支', location: '倉庫 A', manager_account: 'hazel' } });
 call('amy', 'loan.borrow', { record: { inventory_id: item.id, quantity: 2, project_id: a.id, due_date: day(6) } });
-const nb = call('hazel', 'inventory.create', { record: { name: '華碩筆電', category: '電腦與周邊設備', spec: 'ZenBook 14', quantity: 3, unit: '台', location: '辦公室櫃 B' } });
+const nb = call('hazel', 'inventory.create', { record: { name: '華碩筆電', category: '電腦與周邊設備', battery: '有', spec: 'ZenBook 14', quantity: 3, unit: '台', location: '辦公室櫃 B' } });
 call('hazel', 'inventory.setMode', { id: nb.id, expectedUpdatedAt: nb.updated_at, kind: '資產', track_mode: '逐台' });
 const nbUnits = call('hazel', 'inventory.units', { inventory_id: nb.id });
 { const cur = app.repo_('inventory').findById(nb.id); call('hazel', 'inventory.update', { id: nb.id, expectedUpdatedAt: cur.updated_at, patch: { needs_maintenance: true, maintenance_cycle_days: 90, maintenance_note: '清風扇、更新系統' } });
   call('hazel', 'maintenance.add', { record: { inventory_id: nb.id, kind: '定期保養', content: '清風扇、更新系統', maint_date: day(-95) } }); }
 call('amy', 'loan.borrow', { record: { inventory_id: nb.id, unit_ids: [nbUnits[0].id], project_id: b.id, due_date: day(3) } });
+{ // 兩項舊資料：還沒標註有沒有電池
+  const old = call('hazel', 'inventory.createMany', { records: [{ name: '單眼相機', category: '攝影與錄影設備', battery: '有', quantity: 2, unit: '台' }, { name: '延長線', category: '電力與照明設備', battery: '無', quantity: 5, unit: '條' }] });
+  app.withScriptLock_(() => app.repo_('inventory').updateMany(Object.fromEntries(old.map(o => [o.id, { battery: null }])), 'hazel'));
+  call('hazel', 'maintenance.chargeMany', { ids: [item.id], maint_date: day(-40) }); }
 const badge = call('hazel', 'inventory.create', { record: { name: '識別證套', kind: '耗材', category: '報到與識別設備', quantity: 120, unit: '個', safety_stock: 150 } });
 call('hazel', 'inventory.create', { record: { name: 'A4 影印紙', kind: '耗材', category: '文具', quantity: 20, unit: '包', safety_stock: 5 } });
 call('hazel', 'stock.move', { record: { inventory_id: badge.id, kind: '領用', quantity: 30, project_id: a.id } });

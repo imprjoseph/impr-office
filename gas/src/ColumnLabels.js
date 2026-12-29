@@ -75,7 +75,7 @@ const COLUMN_LABELS_ = {
   timesheets: { account: '帳號', week_start: '週別', project_id: '專案', hours: '時數', overtime_reason: '加班原因', blocker: '卡點' },
   inventory: { name: '名稱', category: '類別', quantity: '數量', unit: '單位', location: '存放位置', manager_account: '保管人', photo_url: '照片連結',
     note: '備註', kind: '大項', track_mode: '管理方式', spec: '規格', safety_stock: '安全存量', code: '編碼', photo: '照片',
-    needs_maintenance: '需要保養', maintenance_cycle_days: '保養週期（天）', maintenance_note: '保養說明' },
+    needs_maintenance: '需要保養', maintenance_cycle_days: '保養週期（天）', maintenance_note: '保養說明', battery: '有無電池' },
   inventory_units: { inventory_id: '資材', asset_tag: '財產編號', serial_no: '序號', status: '狀態', location: '存放位置', purchase_date: '購入日期',
     cost: '購入金額', warranty_until: '保固到期', note: '備註', custodian_account: '保管人' },
   loans: { inventory_id: '資材', borrower_account: '借用人', project_id: '專案', quantity: '數量', loan_date: '借出日', due_date: '應還日',

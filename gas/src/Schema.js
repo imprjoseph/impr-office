@@ -188,7 +188,9 @@ const TABLES = {
     // code：資材編號（R-0001 起自動給，可改）；photo：瀏覽器壓縮後的小圖（data URL，約 30KB 內），photo_url 放原圖連結
     'code, photo, ' +
     // 需定期保養：勾選後依週期（天）算下次保養日；maintenance_note 寫要保養什麼（例如：電池充放電、鏡頭清潔）
-    'needs_maintenance:bool, maintenance_cycle_days:num, maintenance_note') },
+    'needs_maintenance:bool, maintenance_cycle_days:num, maintenance_note, ' +
+    // 有沒有電池：有／無／空白（還沒標註）；有電池的每月要充放電，紀錄在 maintenance_logs（kind 充放電）
+    'battery') },
   inventory_units: { prefix: 'inu', cache: false, columns: cols_(
     'inventory_id!, asset_tag!, serial_no, status!, location, purchase_date:date, cost:num, warranty_until:date, note, ' +
     // 這一台的保管人（例如配給某同仁的筆電）；空白就由資材的保管人負責

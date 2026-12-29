@@ -400,7 +400,7 @@ function webSources_(content) {
 /**
  * 平日早上寄送：每人一封待辦摘要（逾期、卡關、即將到期、久未更新），
  * 自己負責的合約要求事項（期限前 contract_remind_days 天起、逾期），
- * 加上自己保管、該保養的資材（逾期、7 天內到期、從沒保養過）。
+ * 加上自己保管、該保養或該充放電的資材（逾期、7 天內到期、從沒做過）。
  * 同一件工作提醒後隔 remind_cooldown_days 天才再提醒；逾期超過 escalate_overdue_days 天副本給主管。
  */
 function runDailyReminders() {
@@ -429,9 +429,20 @@ function runDailyReminders() {
   });
   // 待保養資材寄給保管人（沒指定保管人的在系統的「保養檔」看得到，不寄）
   const maintByOwner = {};
+  const addMaint = (i, ref, reason, text) => {
+    if (!i.manager_account || recent[i.manager_account + '|' + ref]) return;
+    (maintByOwner[i.manager_account] = maintByOwner[i.manager_account] || []).push({ ref, reason, text });
+  };
   InventoryService.list().forEach(i => {
-    if (!i.maint_status || i.maint_status === '正常' || !i.manager_account || recent[i.manager_account + '|' + i.id]) return;
-    (maintByOwner[i.manager_account] = maintByOwner[i.manager_account] || []).push(i);
+    const name = i.name + (i.code ? '（' + i.code + '）' : ''), place = i.location ? '　地點：' + i.location : '';
+    if (i.maint_status && i.maint_status !== '正常') {
+      addMaint(i, i.id, '保養' + i.maint_status, '・[' + (i.maint_status === '逾期' ? '保養逾期' : i.maint_status === '即將到期' ? '即將保養' : '未保養過') + '] ' +
+        name + (i.next_maint_date ? '　下次保養 ' + i.next_maint_date : '') + (i.maintenance_note ? '　項目：' + i.maintenance_note : '') + place);
+    }
+    if (i.battery_status && i.battery_status !== '正常') {
+      addMaint(i, i.id + ':battery', '保養充放電' + i.battery_status, '・[' + (i.battery_status === '逾期' ? '充放電逾期' : i.battery_status === '即將到期' ? '該充放電了' : '未充放電過') + '] ' +
+        name + (i.battery_next ? '　期限 ' + i.battery_next : '') + (i.battery_due_tags.length ? '　' + i.battery_due_tags.join('、') : '') + place);
+    }
   });
   const logs = [];
   let sent = 0;
@@ -442,12 +453,10 @@ function runDailyReminders() {
     const contracts = contractByOwner[account] || [];
     const maint = maintByOwner[account] || [];
     const taskText = tasks.map(t => '・[' + t.light + '] ' + t.project_name + '／' + t.title + (t.due_date ? '（截止 ' + t.due_date + '）' : '') + (t.next_step ? '　下一步：' + t.next_step : '')).join('\n');
-    const maintText = maint.map(i => '・[' + (i.maint_status === '逾期' ? '保養逾期' : i.maint_status === '即將到期' ? '即將保養' : '未保養過') + '] ' +
-      i.name + (i.code ? '（' + i.code + '）' : '') + (i.next_maint_date ? '　下次保養 ' + i.next_maint_date : '') +
-      (i.maintenance_note ? '　項目：' + i.maintenance_note : '') + (i.location ? '　地點：' + i.location : '')).join('\n');
+    const maintText = maint.map(m => m.text).join('\n');
     const contractText = contracts.map(c => '・[' + (c.days_left < 0 ? '逾期 ' + -c.days_left + ' 天' : c.days_left === 0 ? '今天到期' : '剩 ' + c.days_left + ' 天') + '] ' +
       c.project_name + '／' + c.category + '：' + c.title + '（期限 ' + c.due_date + '）' + (c.penalty ? '　沒做到：' + c.penalty : '')).join('\n');
-    const plain = [contractText ? '合約要求事項：\n' + contractText : '', taskText && contractText ? '專案工作：\n' + taskText : taskText, maintText ? '你保管的資材需要保養：\n' + maintText : ''].filter(Boolean).join('\n\n');
+    const plain = [contractText ? '合約要求事項：\n' + contractText : '', taskText && contractText ? '專案工作：\n' + taskText : taskText, maintText ? '你保管的資材需要保養或充放電：\n' + maintText : ''].filter(Boolean).join('\n\n');
     let summary = '';
     try {
       summary = AiService.callClaude_(CLAUDE_SUMMARY_MODEL_, '你是專案助理。用繁體中文寫 3 句以內的今日重點提醒：先講最急的，語氣友善具體，不要條列、不要客套。',
@@ -468,7 +477,7 @@ function runDailyReminders() {
     sent++;
     tasks.forEach(t => logs.push({ account, ref_id: t.id, reason: t.light, sent_on: today }));
     contracts.forEach(c => logs.push({ account, ref_id: c.id, reason: '合約' + c.light, sent_on: today }));
-    maint.forEach(i => logs.push({ account, ref_id: i.id, reason: '保養' + i.maint_status, sent_on: today }));
+    maint.forEach(m => logs.push({ account, ref_id: m.ref, reason: m.reason, sent_on: today }));
   });
   withScriptLock_(() => repo_('reminder_log').insertMany(logs, 'system'));
   const count = m => Object.keys(m).reduce((n, a) => n + m[a].length, 0);

@@ -9,6 +9,9 @@ import { call } from "../api";
 import { GridEditor, GridCol, rowKey } from "../grid";
 import { Badge, Field, FieldInput, Loading, Modal, Page, RecordForm, Table, Tabs, shortDate, todayIso, useAction, useLoad, useLookups, useToast } from "../ui";
 
+const maintIsDue = (i: any) => !!i.maint_status && i.maint_status !== "正常";
+const batteryIsDue = (i: any) => !!i.battery_status && i.battery_status !== "正常";
+
 const kindLabel = (i: any) => i.kind === "耗材" ? "耗材" : "資產・" + i.track_mode;
 
 export default function Inventory() {
@@ -33,7 +36,9 @@ export default function Inventory() {
   };
   const out = (loans.data || []).filter(l => l.status === "借出中");
   const overdue = out.filter(l => l.overdue).length;
-  const maintDue = (items.data || []).filter(i => i.maint_status && i.maint_status !== "正常").length;
+  const maintDue = (items.data || []).filter(i => maintIsDue(i) || batteryIsDue(i)).length;
+  const [marking, setMarking] = useState(false);
+  const unmarked = (items.data || []).filter(i => i.battery_unmarked);
   return (
     <Page title="資材" sub="資材總檔依分類列出每項資材與保管人；借用檔記錄每一次借出與歸還。資產要歸還（逐台：每台有財產編號；整批：只記數量），耗材用掉就扣庫存。"
       actions={<>
@@ -42,10 +47,12 @@ export default function Inventory() {
       </>}>
       <Tabs tabs={[["master", "資材總檔"], ["loans", "借用檔" + (out.length ? "（借出中 " + out.length + (overdue ? "・逾期 " + overdue : "") + "）" : "")],
         ["maint", "保養檔" + (maintDue ? "（待保養 " + maintDue + "）" : "")]]} value={view} onChange={setView} />
+      {unmarked.length > 0 && <div className="banner warn"><span>有 {unmarked.length} 項電子類資材還沒標註有沒有電池；有電池的每月要充放電。</span><button className="btn small" onClick={() => setMarking(true)}>標註電池</button></div>}
       {view === "master"
         ? <Master items={items} categories={opts.data?.categories || []} onEdit={setEditing} onBorrow={setBorrowing} onUnits={setUnitsOf} onStock={(item, kind) => setStockOf({ item, kind })} onMaint={setMaintOf} />
         : view === "loans" ? <Loans loans={loans} busy={busy} onReturn={l => l.unit_ids ? setReturning(l) : giveBack(l, [])} />
         : <MaintLog items={items} onMaint={setMaintOf} />}
+      {marking && <MarkBattery items={unmarked} onClose={() => setMarking(false)} onDone={() => { setMarking(false); items.reload(); }} />}
       {editing !== undefined && opts.data && <ItemForm item={editing} opts={opts.data} onClose={() => setEditing(undefined)} onSaved={() => { setEditing(undefined); reload(); }}
         onMaint={() => { const i = editing; setEditing(undefined); setMaintOf(i); }} />}
       {maintOf && opts.data && <Maintenance item={(items.data || []).find(i => i.id === maintOf.id) || maintOf} opts={opts.data} onChanged={items.reload} onClose={() => setMaintOf(null)} />}
@@ -69,6 +76,9 @@ const STATUS_FILTERS: [string, string, (i: any) => boolean][] = [
   ["repair", "維修中", i => i.repair > 0],
   ["low", "庫存不足", i => !!i.low_stock],
   ["maint", "待保養（逾期、即將到期、未保養過）", i => !!i.maint_status && i.maint_status !== "正常"],
+  ["charge", "待充放電（逾期、即將到期、未充放電過）", batteryIsDue],
+  ["battery", "有電池", i => i.kind !== "耗材" && i.battery === "有"],
+  ["nobattery", "還沒標註電池", i => !!i.battery_unmarked],
   ["nokeeper", "未指定保管人", i => !i.manager_account],
 ];
 
@@ -124,7 +134,7 @@ function Master({ items, categories, onEdit, onBorrow, onUnits, onStock, onMaint
         <h3><span className="muted">{k} ›</span> {cat} <span className="muted small">{groups[g].length} 項</span></h3>
         <Table rows={groups[g]} onRow={onEdit} columns={[
           { key: "photo", label: "", render: i => photos.data?.[i.id] ? <img className="thumb" src={photos.data[i.id]} alt={i.name} /> : <span className="thumb thumb-empty" /> },
-          { key: "name", label: "名稱", render: i => <><b>{i.name}</b><small className="muted block">{[i.code, i.spec].filter(Boolean).join("・")}</small></> },
+          { key: "name", label: "名稱", render: i => <><b>{i.name}</b>{i.kind !== "耗材" && i.battery === "有" && <small className="tag">有電池</small>}<small className="muted block">{[i.code, i.spec].filter(Boolean).join("・")}</small></> },
           { key: "place", label: "放置地點", hideSm: true, render: i => i.location || <span className="muted">—</span> },
           { key: "mode", label: "管理方式", hideSm: true, render: i => i.kind === "耗材" ? "庫存" : i.track_mode },
           { key: "q", label: "數量", num: true, render: i => i.kind === "耗材"
@@ -136,11 +146,12 @@ function Master({ items, categories, onEdit, onBorrow, onUnits, onStock, onMaint
             {i.repair > 0 && <Badge text={"維修中 " + i.repair} tone="red" />}
             {!i.low_stock && !i.on_loan && !i.repair && <Badge text={i.kind === "耗材" ? "正常" : "可借用"} tone="green" />}
             {i.maint_status && i.maint_status !== "正常" && <MaintBadge item={i} />}
+            {batteryIsDue(i) && <BatteryBadge item={i} />}
           </span> },
           { key: "keeper", label: "保管人", render: i => i.manager_account ? lk.nameOf(i.manager_account) : <span className="muted">未指定</span> },
           { key: "x", label: "", render: i => <span className="row-actions" onClick={e => e.stopPropagation()}>
             <button className="btn small" onClick={() => onEdit(i)}>編輯</button>
-            {i.needs_maintenance && <button className="btn small" onClick={() => onMaint(i)}>保養</button>}
+            {(i.needs_maintenance || i.battery_status) && <button className="btn small" onClick={() => onMaint(i)}>{i.needs_maintenance ? "保養" : "充放電"}</button>}
             {i.kind === "耗材" ? <>
               <button className="btn small primary" onClick={() => onStock(i, "領用")}>領用</button>
               <button className="btn small" onClick={() => onStock(i, "入庫")}>入庫</button>
@@ -195,6 +206,8 @@ function ItemFormInner({ item, opts, onClose, onSaved, onMaint }: { item: any | 
   const [kind, setKind] = useState(item?.kind || "資產");
   const [needsMaint, setNeedsMaint] = useState(!!item?.needs_maintenance);
   const [mode, setMode] = useState(item?.track_mode || "整批");
+  const [category, setCategory] = useState(item?.category || "");
+  const electronic = (opts.electronicCategories as string[] || []).includes(category);
   const [converting, setConverting] = useState(false);
   const { busy, run } = useAction();
   const isNew = !item;
@@ -206,6 +219,8 @@ function ItemFormInner({ item, opts, onClose, onSaved, onMaint }: { item: any | 
     ...(!consumable ? [{ name: "track_mode", label: "管理方式", type: "select", options: opts.modes, required: true,
       hint: "逐台：每台有財產編號（筆電、攝影機）；整批：只記數量（延長線、對講機）" + (isNew ? "" : "。整批改逐台會依數量建立單台資料；逐台改整批，數量改成未報廢的台數") } as Field] : []),
     { name: "category", label: "中項（電腦與周邊設備、展示與輸出器材、文具…）", type: "select", options: Array.from(new Set<string>((opts.categories as string[] || []).concat(item?.category ? [String(item.category)] : []))), required: true, hint: "清單由管理者在系統設定的 inventory_categories 增修" },
+    ...(!consumable ? [{ name: "battery", label: "有沒有電池" + (electronic ? "" : "（選填）"), type: "select", options: ["有", "無"], required: electronic,
+      hint: "含內建電池與充電電池；標「有」的每月要充放電一次，系統會提醒保管人" } as Field] : []),
     { name: "spec", label: "規格／型號" },
     { name: "unit", label: "單位（台、支、個…）" },
     ...(consumable
@@ -217,7 +232,7 @@ function ItemFormInner({ item, opts, onClose, onSaved, onMaint }: { item: any | 
     { name: "needs_maintenance", label: "需要定期保養", type: "checkbox", hint: "勾選後可登記保養紀錄，並依週期提醒下次保養" },
     ...(needsMaint ? [
       { name: "maintenance_cycle_days", label: "保養週期（天，例如 90）", type: "number" } as Field,
-      { name: "maintenance_note", label: "保養項目（例如：清濾網、電池充放電、鏡頭清潔）", type: "textarea" } as Field,
+      { name: "maintenance_note", label: "保養項目（例如：清濾網、鏡頭清潔；電池充放電另外算）", type: "textarea" } as Field,
     ] : []),
     { name: "photo", label: "照片", type: "image", full: true },
     { name: "photo_url", label: "原圖連結（選填，例如雲端硬碟）", type: "url", full: true },
@@ -278,7 +293,7 @@ function ItemFormInner({ item, opts, onClose, onSaved, onMaint }: { item: any | 
         </div>
       )}
       <RecordForm busy={busy} initial={item || { kind: "資產", track_mode: "整批" }} onCancel={onClose} onSubmit={save} fields={fields}
-        onValuesChange={(n, v) => { if (n === "kind") setKind(v || "資產"); if (n === "track_mode") setMode(v || "整批"); if (n === "needs_maintenance") setNeedsMaint(!!v); }}
+        onValuesChange={(n, v) => { if (n === "kind") setKind(v || "資產"); if (n === "track_mode") setMode(v || "整批"); if (n === "needs_maintenance") setNeedsMaint(!!v); if (n === "category") setCategory(v || ""); }}
         extra={!isNew && <button type="button" className="btn danger-link" disabled={busy} onClick={remove}>刪除這項資材</button>} />
     </Modal>
   );
@@ -402,19 +417,84 @@ function MaintBadge({ item }: { item: any }) {
   return <Badge text={s === "逾期" ? "保養逾期 " + shortDate(item.next_maint_date) : s === "即將到期" ? "待保養 " + shortDate(item.next_maint_date) : "未保養過"} tone={s === "逾期" ? "red" : "yellow"} />;
 }
 
+function BatteryBadge({ item }: { item: any }) {
+  const s = item.battery_status;
+  return <Badge text={s === "逾期" ? "充放電逾期 " + shortDate(item.battery_next) : s === "即將到期" ? "待充放電 " + shortDate(item.battery_next) : "未充放電過"} tone={s === "逾期" ? "red" : "yellow"} />;
+}
+
+/** 一次標註多項電子類資材有沒有電池；沒選的先跳過。 */
+function MarkBattery({ items, onClose, onDone }: { items: any[]; onClose: () => void; onDone: () => void }) {
+  const { busy, run } = useAction();
+  const [marks, setMarks] = useState<Record<string, string>>({});
+  const n = Object.keys(marks).length;
+  const save = async () => {
+    const r = await run(() => call("inventory.markBattery", { marks: Object.entries(marks).map(([id, battery]) => ({ id, battery })) }), "已標註 " + n + " 項");
+    if (r) onDone();
+  };
+  return (
+    <Modal wide title="標註有沒有電池" onClose={onClose}>
+      <p className="muted small">含內建電池與充電電池。標「有」的每月要充放電一次。不確定的可以先不選，之後再標。</p>
+      {items.map(i => (
+        <div key={i.id} className="battery-row" role="radiogroup" aria-label={i.name + " 有沒有電池"}>
+          <span><b>{i.name}</b><small className="muted block">{[i.code, i.category, i.spec].filter(Boolean).join("・")}</small></span>
+          {["有", "無"].map(v => <label key={v}><input type="radio" name={"bat-" + i.id} checked={marks[i.id] === v} onChange={() => setMarks({ ...marks, [i.id]: v })} /> {v}</label>)}
+        </div>
+      ))}
+      <div className="modal-foot"><button className="btn" onClick={onClose}>取消</button>
+        <button className="btn primary" disabled={busy || !n} onClick={save}>{busy ? "儲存中…" : "儲存 " + n + " 項"}</button></div>
+    </Modal>
+  );
+}
+
+/** 待充放電清單：勾選後一次登記；下次期限是下個月同一天。 */
+function ChargeList({ items, onMaint, onDone }: { items: any; onMaint: (i: any) => void; onDone: () => void }) {
+  const lk = useLookups();
+  const { busy, run } = useAction();
+  const [picked, setPicked] = useState<Record<string, boolean>>({});
+  const [date, setDate] = useState(todayIso());
+  const all: any[] = (items.data || []).filter((i: any) => i.battery_status);
+  const due = all.filter(batteryIsDue).sort((a, b) => String(a.battery_next || "").localeCompare(String(b.battery_next || "")));
+  const ids = due.filter(i => picked[i.id]).map(i => i.id);
+  const save = async () => {
+    const r = await run(() => call<any>("maintenance.chargeMany", { ids, maint_date: date }), "已登記充放電");
+    if (!r) return;
+    if (r.onLoan.length) alert("這幾台借出中，沒有登記，歸還後請補做：" + r.onLoan.join("、"));
+    setPicked({}); onDone();
+  };
+  return <>
+    <h3>每月充放電 <span className="muted small">有電池的共 {all.length} 項，其中 {due.length} 項要處理</span></h3>
+    {due.length > 0 && <div className="toolbar">
+      <button className="btn small" onClick={() => setPicked(ids.length === due.length ? {} : Object.fromEntries(due.map(i => [i.id, true])))}>{ids.length === due.length ? "全不選" : "全選"}</button>
+      <label className="small">充放電日期 <input type="date" value={date} max={todayIso()} onChange={e => setDate(e.target.value)} /></label>
+      <button className="btn primary small" disabled={busy || !ids.length || !date} onClick={save}>{busy ? "登記中…" : "登記 " + ids.length + " 項已充放電"}</button>
+    </div>}
+    <Table rows={due} onRow={onMaint} empty={all.length ? "有電池的資材這個月都充放電過了。" : "目前沒有標註「有電池」的資材。"} columns={[
+      { key: "c", label: "", render: i => <input type="checkbox" checked={!!picked[i.id]} onClick={e => e.stopPropagation()} onChange={e => setPicked({ ...picked, [i.id]: e.target.checked })} aria-label={"勾選 " + i.name} /> },
+      { key: "n", label: "資材", render: i => <><b>{i.name}</b><small className="muted block">{[i.code, i.location, i.battery_due_tags.join("、")].filter(Boolean).join("・")}</small></> },
+      { key: "s", label: "狀態", render: i => <BatteryBadge item={i} /> },
+      { key: "l", label: "上次充放電", hideSm: true, render: i => i.battery_last ? shortDate(i.battery_last) : "—" },
+      { key: "k", label: "保管人", hideSm: true, render: i => i.manager_account ? lk.nameOf(i.manager_account) : <span className="muted">未指定</span> },
+    ]} />
+  </>;
+}
+
 /** 單一資材的保養紀錄：上面是保養設定與下次保養日，下面是歷次紀錄；可登記新的一筆。 */
 function Maintenance({ item, opts, onClose, onChanged }: { item: any; opts: any; onClose: () => void; onChanged: () => void }) {
   const lk = useLookups();
   const logs = useLoad<any[]>("maintenance.list", { inventory_id: item.id });
   const units = useLoad<any[]>(item.track_mode === "逐台" ? "inventory.units" : null, { inventory_id: item.id });
   const [editing, setEditing] = useState<any | null | undefined>(undefined);
+  // 新增紀錄的預填：一般保養或充放電
+  const [charging, setCharging] = useState(false);
+  const preset = charging ? { kind: "充放電", content: "每月充放電" } : { kind: "定期保養", content: item.maintenance_note || null };
+  const add = (charge: boolean) => { setCharging(charge); setEditing(null); };
   const { busy, run } = useAction();
   const cycle = Number(item.maintenance_cycle_days) || 0;
   const save = async (v: any) => {
     const r = await run(() => editing
       ? call("maintenance.update", { id: editing.id, expectedUpdatedAt: editing.updated_at, patch: v })
       // 新增時表單預填的類型與保養項目沒改不會送出，這裡補上
-      : call("maintenance.add", { record: Object.assign({ inventory_id: item.id, kind: "定期保養", content: item.maintenance_note || null }, v) }), "已儲存保養紀錄");
+      : call("maintenance.add", { record: Object.assign({ inventory_id: item.id, ...preset }, v) }), "已儲存保養紀錄");
     if (r) { setEditing(undefined); onChanged(); logs.reload(); units.reload(); }
   };
   const remove = async () => {
@@ -432,7 +512,7 @@ function Maintenance({ item, opts, onClose, onChanged }: { item: any; opts: any;
     { name: "performer_account", label: "執行人（空白是自己）", type: "person" },
     { name: "vendor", label: "送修／保養廠商" },
     { name: "cost", label: "費用", type: "number" },
-    { name: "next_due_date", label: "下次保養日" + (cycle ? "（空白依週期 " + cycle + " 天推算）" : ""), type: "date" },
+    { name: "next_due_date", label: charging && !editing ? "下次充放電日（空白是下個月同一天）" : "下次保養日" + (cycle ? "（空白依週期 " + cycle + " 天推算）" : ""), type: "date" },
     { name: "note", label: "備註", type: "textarea" },
   ];
   return (
@@ -443,8 +523,11 @@ function Maintenance({ item, opts, onClose, onChanged }: { item: any; opts: any;
             {"　"}下次保養：{item.next_maint_date ? shortDate(item.next_maint_date) : "—"}{"　"}{item.maint_status && item.maint_status !== "正常" && <MaintBadge item={item} />}
             {item.maintenance_note && <span className="muted block">保養項目：{item.maintenance_note}</span>}</p>
           : <p className="small muted">這項沒有勾「需要定期保養」，不會提醒；維修或檢查還是可以記在這裡。要定期保養請到「編輯」勾選並設定週期。</p>}
+        {item.battery_status && <p className="small">電池：每月充放電{"　"}上次：{item.battery_last ? shortDate(item.battery_last) : "—"}{"　"}期限：{item.battery_next ? shortDate(item.battery_next) : "—"}{"　"}{batteryIsDue(item) && <BatteryBadge item={item} />}
+          {item.battery_due_tags.length > 0 && <span className="muted block">要處理的台：{item.battery_due_tags.join("、")}</span>}</p>}
       </div>
-      <div className="page-actions"><button className="btn small primary" onClick={() => setEditing(null)}>＋ 登記保養</button></div>
+      <div className="page-actions">{item.battery_status && <button className="btn small primary" onClick={() => add(true)}>＋ 登記充放電</button>}
+        <button className={"btn small" + (item.battery_status ? "" : " primary")} onClick={() => add(false)}>＋ 登記保養</button></div>
       <Loading error={logs.error} loading={logs.loading && !logs.data} />
       {logs.data && <Table rows={logs.data} onRow={l => setEditing(l)} empty="還沒有保養紀錄。" columns={[
         { key: "d", label: "日期", render: l => shortDate(l.maint_date) },
@@ -454,8 +537,8 @@ function Maintenance({ item, opts, onClose, onChanged }: { item: any; opts: any;
         { key: "p", label: "執行人", hideSm: true, render: l => l.performer_account ? lk.nameOf(l.performer_account) : "—" },
         { key: "m", label: "費用", num: true, hideSm: true, render: l => l.cost != null ? Number(l.cost).toLocaleString() : "—" },
       ]} />}
-      {editing !== undefined && <Modal title={editing ? "保養紀錄 " + shortDate(editing.maint_date) : "登記保養"} onClose={() => setEditing(undefined)}>
-        <RecordForm busy={busy} initial={editing || { kind: "定期保養", content: item.maintenance_note || null }} onCancel={() => setEditing(undefined)} onSubmit={save} fields={fields}
+      {editing !== undefined && <Modal title={editing ? "保養紀錄 " + shortDate(editing.maint_date) : charging ? "登記充放電" : "登記保養"} onClose={() => setEditing(undefined)}>
+        <RecordForm busy={busy} initial={editing || preset} onCancel={() => setEditing(undefined)} onSubmit={save} fields={fields}
           extra={editing && <button type="button" className="btn danger-link" onClick={remove}>刪除這筆</button>} />
       </Modal>}
     </Modal>
@@ -476,6 +559,7 @@ function MaintLog({ items, onMaint }: { items: any; onMaint: (i: any) => void })
     (!q || [l.item_name, l.item_code, l.content, l.vendor, l.unit_tags.join(" ")].some(v => String(v || "").toLowerCase().includes(q.toLowerCase()))));
   const byId: Record<string, any> = Object.fromEntries(all.map(i => [i.id, i]));
   return <>
+    <ChargeList items={items} onMaint={onMaint} onDone={() => { items.reload(); logs.reload(); }} />
     <h3>待保養 <span className="muted small">需定期保養的共 {tracked} 項，其中 {due.length} 項要處理</span></h3>
     <Table rows={due} onRow={onMaint} empty={tracked ? "需定期保養的資材都還沒到期。" : "目前沒有需定期保養的資材。在資材的「編輯」勾選「需要定期保養」並設定週期，就會出現在這裡。"} columns={[
       { key: "n", label: "資材", render: i => <><b>{i.name}</b><small className="muted block">{[i.code, i.maintenance_note].filter(Boolean).join("・")}</small></> },
@@ -487,7 +571,7 @@ function MaintLog({ items, onMaint }: { items: any; onMaint: (i: any) => void })
     <h3>保養紀錄</h3>
     <div className="toolbar">
       <select value={kind} onChange={e => setKind(e.target.value)} aria-label="類型"><option value="">全部類型</option>
-        {["定期保養", "檢查", "清潔", "校正", "維修"].map(k => <option key={k}>{k}</option>)}</select>
+        {["定期保養", "充放電", "檢查", "清潔", "校正", "維修"].map(k => <option key={k}>{k}</option>)}</select>
       <input type="search" placeholder="搜尋資材、編號、內容、廠商" value={q} onChange={e => setQ(e.target.value)} />
       <span className="muted small">{rows.length} 筆</span>
     </div>
@@ -504,7 +588,7 @@ function MaintLog({ items, onMaint }: { items: any; onMaint: (i: any) => void })
   </>;
 }
 
-type NewItem = { _k: string; name?: string; kind?: string; track_mode?: string; category?: string | null; spec?: string; quantity?: number | null; unit?: string; location?: string; manager_account?: string | null; note?: string };
+type NewItem = { _k: string; name?: string; kind?: string; track_mode?: string; category?: string | null; battery?: string | null; spec?: string; quantity?: number | null; unit?: string; location?: string; manager_account?: string | null; note?: string };
 
 /** 表格一次新增多項資材。逐台管理的先以整批建立，再轉成逐台（系統依數量建立單台資料）。 */
 function BatchAdd({ opts, onClose, onDone, onSingle }: { opts: any; onClose: () => void; onDone: () => void; onSingle: () => void }) {
@@ -512,6 +596,7 @@ function BatchAdd({ opts, onClose, onDone, onSingle }: { opts: any; onClose: () 
   const { busy, run } = useAction();
   const blank = (last?: NewItem): NewItem => ({ _k: rowKey(), kind: last?.kind || "資產", track_mode: last?.track_mode || "整批", category: last?.category || null, unit: last?.unit || "", location: last?.location || "", manager_account: last?.manager_account || null, quantity: null });
   const [rows, setRows] = useState<NewItem[]>(() => [blank()]);
+  const isElectronic = (r: NewItem) => r.kind !== "耗材" && (opts.electronicCategories as string[] || []).includes(r.category || "");
   const cols: GridCol<NewItem>[] = [
     { key: "name", label: "名稱", required: true, width: "11rem", cell: (r, set) => <input value={r.name || ""} onChange={e => set({ name: e.target.value })} aria-label="名稱" /> },
     { key: "kind", label: "大項", width: "6rem", cell: (r, set) => <select value={r.kind} onChange={e => set({ kind: e.target.value })} aria-label="大項">{(opts.kinds as string[]).map(k => <option key={k}>{k}</option>)}</select> },
@@ -519,6 +604,8 @@ function BatchAdd({ opts, onClose, onDone, onSingle }: { opts: any; onClose: () 
       : <select value={r.track_mode} onChange={e => set({ track_mode: e.target.value })} aria-label="管理方式">{(opts.modes as string[]).map(k => <option key={k}>{k}</option>)}</select> },
     { key: "category", label: "中項", required: true, width: "10rem", cell: (r, set) => <select value={r.category || ""} onChange={e => set({ category: e.target.value || null })} aria-label="中項">
         <option value="">請選擇</option>{(opts.categories as string[]).map(c => <option key={c}>{c}</option>)}</select> },
+    { key: "battery", label: "電池", width: "5.5rem", cell: (r, set) => r.kind === "耗材" ? <span className="muted small">—</span>
+      : <select value={r.battery || ""} onChange={e => set({ battery: e.target.value || null })} aria-label="電池"><option value="">{isElectronic(r) ? "請選" : "—"}</option><option>有</option><option>無</option></select> },
     { key: "spec", label: "規格／型號", width: "9rem", cell: (r, set) => <input value={r.spec || ""} onChange={e => set({ spec: e.target.value })} aria-label="規格" /> },
     { key: "qty", label: "數量", num: true, width: "5rem", cell: (r, set) => <input type="number" min="0" inputMode="numeric" value={r.quantity ?? ""} onChange={e => set({ quantity: e.target.value === "" ? null : Number(e.target.value) })} aria-label="數量" /> },
     { key: "unit", label: "單位", width: "4.5rem", cell: (r, set) => <input value={r.unit || ""} onChange={e => set({ unit: e.target.value })} aria-label="單位" placeholder="台" /> },
@@ -529,8 +616,11 @@ function BatchAdd({ opts, onClose, onDone, onSingle }: { opts: any; onClose: () 
   const save = async () => {
     const bad = rows.findIndex(r => !String(r.name || "").trim() || !r.category);
     if (bad >= 0) { toast("第 " + (bad + 1) + " 列：請填名稱、選中項", "err"); return; }
+    const noBattery = rows.findIndex(r => isElectronic(r) && !r.battery);
+    if (noBattery >= 0) { toast("第 " + (noBattery + 1) + " 列是電子類，請選有沒有電池", "err"); return; }
     const records = rows.map(({ _k, ...r }) => {
       const rec: any = { ...r, track_mode: "整批" };
+      if (r.kind === "耗材") delete rec.battery;
       Object.keys(rec).forEach(k => { if (rec[k] === "" || rec[k] === null || rec[k] === undefined) delete rec[k]; });
       return rec;
     });

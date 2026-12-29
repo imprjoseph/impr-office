@@ -57,8 +57,10 @@ function ensureInventoryCategoryNames_() {
 }
 
 const INVENTORY_FIELDS_ = ['code', 'name', 'kind', 'track_mode', 'category', 'spec', 'quantity', 'unit', 'safety_stock', 'location',
-  'manager_account', 'photo', 'photo_url', 'note', 'needs_maintenance', 'maintenance_cycle_days', 'maintenance_note'];
-const MAINT_KIND = ['定期保養', '檢查', '清潔', '校正', '維修'];
+  'manager_account', 'photo', 'photo_url', 'note', 'needs_maintenance', 'maintenance_cycle_days', 'maintenance_note', 'battery'];
+const BATTERY = { YES: '有', NO: '無' };
+const CHARGE_KIND_ = '充放電';
+const MAINT_KIND = ['定期保養', CHARGE_KIND_, '檢查', '清潔', '校正', '維修'];
 const MAINT_RESULT = ['正常', '已修復', '需維修', '已報廢'];
 const MAINT_FIELDS_ = ['inventory_id', 'unit_ids', 'maint_date', 'kind', 'performer_account', 'vendor', 'content', 'cost', 'result', 'next_due_date', 'note'];
 const MAINT_SOON_DAYS_ = 7;
@@ -69,7 +71,7 @@ const MAINT_SOON_DAYS_ = 7;
  */
 function maintenanceInfo_(item, logs, today) {
   // 同一天多筆時以後登記的為準（穩定排序後取最後一筆）
-  const mine = logs.filter(l => l.inventory_id === item.id)
+  const mine = logs.filter(l => l.inventory_id === item.id && l.kind !== CHARGE_KIND_)
     .sort((a, b) => String(a.maint_date).localeCompare(String(b.maint_date)) || String(a.created_at).localeCompare(String(b.created_at)));
   const last = mine[mine.length - 1] || null;
   if (!item.needs_maintenance) return { last_maint_date: last ? last.maint_date : null, next_maint_date: null, maint_status: null };
@@ -77,6 +79,45 @@ function maintenanceInfo_(item, logs, today) {
   const next = last ? (last.next_due_date || (cycle ? addDays_(last.maint_date, cycle) : null)) : null;
   const status = !last ? '未保養過' : !next ? '正常' : next < today ? '逾期' : next <= addDays_(today, MAINT_SOON_DAYS_) ? '即將到期' : '正常';
   return { last_maint_date: last ? last.maint_date : null, next_maint_date: next, maint_status: status };
+}
+
+/** 電子類中項：新增這幾類的資產時要標註有沒有電池。清單在系統設定。 */
+function electronicCategories_() {
+  return String(setting_('electronic_categories') || '').split(/[,、，\n]/).map(x => x.trim()).filter(Boolean);
+}
+
+/** 下個月的同一天；下個月沒有那一天就用月底（1/31 → 2/28）。 */
+function nextMonth_(iso) {
+  const y = Number(iso.slice(0, 4)), m = Number(iso.slice(5, 7)), d = Number(iso.slice(8, 10));
+  const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(y, m, Math.min(d, last))).toISOString().slice(0, 10);
+}
+
+/**
+ * 電池充放電狀態：標註「有」電池的資產每月一次，和一般保養分開算。
+ * 逐台的每台各自算（紀錄沒指定哪幾台＝全部），整項以最急的那台為準，battery_due_tags 是還要處理的台。
+ */
+function batteryInfo_(item, units, logs, today) {
+  const none = { battery_last: null, battery_next: null, battery_status: null, battery_due_tags: [] };
+  if (itemKind_(item) !== INVENTORY_KIND.ASSET || item.battery !== BATTERY.YES) return none;
+  const mine = logs.filter(l => l.inventory_id === item.id && l.kind === CHARGE_KIND_)
+    .sort((a, b) => String(a.maint_date).localeCompare(String(b.maint_date)) || String(a.created_at).localeCompare(String(b.created_at)));
+  const stateOf = list => {
+    const last = list[list.length - 1];
+    if (!last) return { last: null, next: null, status: '未充放電過' };
+    const next = last.next_due_date || nextMonth_(last.maint_date);
+    return { last: last.maint_date, next, status: next < today ? '逾期' : next <= addDays_(today, MAINT_SOON_DAYS_) ? '即將到期' : '正常' };
+  };
+  let states;
+  if (itemMode_(item) === TRACK_MODE.UNIT) {
+    states = units.filter(u => u.inventory_id === item.id && u.status !== UNIT_STATUS.RETIRED).map(u => Object.assign({ tag: u.asset_tag },
+      stateOf(mine.filter(l => !l.unit_ids || String(l.unit_ids).split(',').indexOf(u.id) !== -1))));
+    if (!states.length) return none;
+  } else states = [stateOf(mine)];
+  const rank = { '逾期': 0, '未充放電過': 1, '即將到期': 2, '正常': 3 };
+  const worst = states.slice().sort((a, b) => rank[a.status] - rank[b.status] || String(a.next || '').localeCompare(String(b.next || '')))[0];
+  return { battery_last: worst.last, battery_next: worst.next, battery_status: worst.status,
+    battery_due_tags: states.filter(s => s.tag && s.status !== '正常').map(s => s.tag) };
 }
 const UNIT_FIELDS_ = ['asset_tag', 'serial_no', 'status', 'location', 'custodian_account', 'purchase_date', 'cost', 'warranty_until', 'note'];
 
@@ -98,10 +139,18 @@ function normalizeItem_(record, current) {
   if (merged.quantity !== null && merged.quantity !== undefined && merged.quantity !== '' && Number(merged.quantity) < 0) {
     throw new AppError(ERROR_CODES.VALIDATION, '數量不能小於 0');
   }
+  assertBattery_(merged.battery);
+  if (!current && kind === INVENTORY_KIND.ASSET && !merged.battery && electronicCategories_().indexOf(merged.category) !== -1) {
+    throw new AppError(ERROR_CODES.VALIDATION, '「' + (merged.name || '這項資材') + '」是電子類，請標註有沒有電池');
+  }
   const out = Object.assign({}, record);
   if (!current || 'kind' in record) out.kind = kind;
   if (!current || 'kind' in record || 'track_mode' in record) out.track_mode = mode;
   return out;
+}
+
+function assertBattery_(v) {
+  if (v !== null && v !== undefined && v !== '' && v !== BATTERY.YES && v !== BATTERY.NO) throw new AppError(ERROR_CODES.VALIDATION, '電池只能標「有」或「無」');
 }
 
 function unitsOf_(itemId) {
@@ -145,6 +194,7 @@ const InventoryService = {
     loans.forEach(l => { out[l.inventory_id] = (out[l.inventory_id] || 0) + (Number(l.quantity) || 0); });
     const maintLogs = repo_('maintenance_logs').findAll();
     const today = todayIso_();
+    const electronic = electronicCategories_();
     return sortBy_(repo_('inventory').findAll(), 'name').map(i => {
       const kind = itemKind_(i), mode = itemMode_(i);
       let total, available, onLoan, repair = 0;
@@ -167,7 +217,9 @@ const InventoryService = {
         total <= Number(i.safety_stock);
       // 列表不帶照片本身（每張約 30KB，45 項就 1MB 多，會拖慢載入）；要看時另外讀
       const row = Object.assign({}, i, { kind, track_mode: mode, total, available, on_loan: onLoan, repair, low_stock: low, has_photo: !!i.photo },
-        maintenanceInfo_(i, maintLogs, today));
+        maintenanceInfo_(i, maintLogs, today), batteryInfo_(i, units, maintLogs, today),
+        // 電子類還沒標註有沒有電池
+        { battery_unmarked: kind === INVENTORY_KIND.ASSET && !i.battery && electronic.indexOf(i.category) !== -1 });
       delete row.photo;
       return row;
     });
@@ -175,7 +227,7 @@ const InventoryService = {
 
   options() {
     return { kinds: [INVENTORY_KIND.ASSET, INVENTORY_KIND.CONSUMABLE], modes: [TRACK_MODE.UNIT, TRACK_MODE.BATCH],
-      categories: inventoryCategories_(),
+      categories: inventoryCategories_(), electronicCategories: electronicCategories_(),
       unitStatuses: [UNIT_STATUS.AVAILABLE, UNIT_STATUS.REPAIR, UNIT_STATUS.RETIRED],
       maintKinds: MAINT_KIND, maintResults: MAINT_RESULT };
   },
@@ -217,6 +269,7 @@ const InventoryService = {
       if ('name' in patch) assertUniqueName_('inventory', 'name', { id, name: patch.name }, '資材');
       if ('code' in patch) assertItemCode_(patch.code, id);
       if ('photo' in patch) assertPhoto_(patch.photo);
+      if ('battery' in patch) assertBattery_(patch.battery);
       if ('category' in patch && patch.category && patch.category !== item.category && inventoryCategories_().indexOf(patch.category) === -1) {
         throw new AppError(ERROR_CODES.VALIDATION, '中項分類「' + patch.category + '」不在清單內，請管理者到系統設定的 inventory_categories 加上');
       }
@@ -495,10 +548,58 @@ const InventoryService = {
     return withScriptLock_(() => {
       const item = repo_('inventory').findById(data.inventory_id);
       if (!item) throw new AppError(ERROR_CODES.NOT_FOUND, '找不到資材');
+      if (data.kind === CHARGE_KIND_) assertHasBattery_(item);
       const ids = maintUnitIds_(item, data.unit_ids);
       data.unit_ids = ids.length ? ids.join(',') : null;
       applyMaintResult_(ids, data.result, ctx);
       return repo_('maintenance_logs').insert(Object.assign({ maint_date: todayIso_(), performer_account: ctx.account }, data), ctx.account);
+    });
+  },
+
+  /** 一次標註多項有沒有電池：marks = [{ id, battery }]，有一項不對就整批不寫。 */
+  markBattery(marks, ctx) {
+    if (!marks.length) throw new AppError(ERROR_CODES.VALIDATION, '請至少標註一項');
+    return withScriptLock_(() => {
+      const items = indexBy_(repo_('inventory').findAll(), 'id');
+      const patches = {};
+      marks.forEach(m => {
+        const item = items[m.id];
+        if (!item) throw new AppError(ERROR_CODES.NOT_FOUND, '有一項資材已經被刪除，請重新整理');
+        if (itemKind_(item) !== INVENTORY_KIND.ASSET) throw new AppError(ERROR_CODES.VALIDATION, '「' + item.name + '」是耗材，不用標註電池');
+        if (m.battery !== BATTERY.YES && m.battery !== BATTERY.NO) throw new AppError(ERROR_CODES.VALIDATION, '電池只能標「有」或「無」');
+        patches[item.id] = { battery: m.battery };
+      });
+      repo_('inventory').updateMany(patches, ctx.account);
+      return { marked: Object.keys(patches).length };
+    });
+  },
+
+  /**
+   * 一次登記多項充放電，每項一筆紀錄。逐台的只記不在借出中的台；全部借出的跳過，回傳 skipped 讓畫面說明。
+   */
+  chargeMany(ids, date, ctx) {
+    if (!ids.length) throw new AppError(ERROR_CODES.VALIDATION, '請至少勾選一項');
+    const base = assertMaintenance_({ kind: CHARGE_KIND_, content: '每月充放電', maint_date: date || todayIso_(), performer_account: ctx.account }, null);
+    return withScriptLock_(() => {
+      const items = indexBy_(repo_('inventory').findAll(), 'id');
+      const units = repo_('inventory_units').findAll();
+      const rows = [], skipped = [], onLoan = [];
+      ids.filter((id, i) => ids.indexOf(id) === i).forEach(id => {
+        const item = items[id];
+        if (!item) throw new AppError(ERROR_CODES.NOT_FOUND, '有一項資材已經被刪除，請重新整理');
+        assertHasBattery_(item);
+        let unitIds = null;
+        if (itemMode_(item) === TRACK_MODE.UNIT) {
+          const mine = units.filter(u => u.inventory_id === id && u.status !== UNIT_STATUS.RETIRED);
+          const here = mine.filter(u => u.status !== UNIT_STATUS.ON_LOAN);
+          mine.filter(u => u.status === UNIT_STATUS.ON_LOAN).forEach(u => onLoan.push(u.asset_tag));
+          if (!here.length) { skipped.push(item.name); return; }
+          unitIds = here.map(u => u.id).join(',');
+        }
+        rows.push(Object.assign({}, base, { inventory_id: id, unit_ids: unitIds }));
+      });
+      if (rows.length) repo_('maintenance_logs').insertMany(rows, ctx.account);
+      return { added: rows.length, skipped, onLoan };
     });
   },
 
@@ -540,6 +641,12 @@ function assertMaintenance_(data, isPatch) {
   if (out.maint_date && out.maint_date > todayIso_()) throw new AppError(ERROR_CODES.VALIDATION, '保養日不能是未來的日期');
   if (out.next_due_date && out.maint_date && out.next_due_date <= out.maint_date) throw new AppError(ERROR_CODES.VALIDATION, '下次保養日要在保養日之後');
   return out;
+}
+
+function assertHasBattery_(item) {
+  if (itemKind_(item) !== INVENTORY_KIND.ASSET || item.battery !== BATTERY.YES) {
+    throw new AppError(ERROR_CODES.VALIDATION, '「' + item.name + '」沒有標註有電池，請先標註再登記充放電');
+  }
 }
 
 function maintUnitIds_(item, raw) {
@@ -626,6 +733,9 @@ function inventoryRoutes_() {
     'stock.moves': { roles: r, handler: p => InventoryService.moves(p.inventory_id || null) },
     'maintenance.list': { roles: r, handler: p => InventoryService.maintenanceLogs(p.inventory_id || null) },
     'maintenance.add': { roles: r, handler: (p, ctx) => InventoryService.addMaintenance(pickAllowed_(p.record || {}, MAINT_FIELDS_, '保養紀錄'), ctx) },
+    'inventory.markBattery': { roles: r, handler: (p, ctx) => InventoryService.markBattery(
+      requireArray_(p, 'marks').map(m => pickAllowed_(m || {}, ['id', 'battery'], '電池標註')), ctx) },
+    'maintenance.chargeMany': { roles: r, handler: (p, ctx) => InventoryService.chargeMany(requireArray_(p, 'ids').map(String), p.maint_date || null, ctx) },
     'maintenance.update': { roles: r, handler: (p, ctx) => {
       const a = updateArgs_(p, MAINT_FIELDS_.filter(f => f !== 'inventory_id' && f !== 'unit_ids'), '保養紀錄');
       return InventoryService.updateMaintenance(a.id, a.expected, a.patch, ctx);
