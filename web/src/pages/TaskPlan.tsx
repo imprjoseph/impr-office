@@ -2,7 +2,7 @@
  * 依客戶需求列待辦：先輸入客戶需求或上傳需求書、報價單，
  * AI 對照參考工作與過去類似專案，列出這個案子要做的事；核對勾選後才加入。
  */
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { call } from "../api";
 import { readRequirementFile } from "../survey";
 import { Modal, shortDate, todayIso, useAction, useLookups } from "../ui";
@@ -11,6 +11,20 @@ import { readGrids, unzip } from "../xlsx";
 interface Row {
   key: string; ref?: string; from: string; title: string; category: string; priority: string; offset: number | null; due: string;
   why: string; note: string; projects: string[]; late: number; pick: boolean; exists: boolean;
+  area: string | null; main: boolean;
+}
+/** 必核對的類別：on＝這案要做；by＝依據（必備／需求／AI／不用／空白是沒提到）；set＝同仁自己改過，AI 回來不覆蓋。 */
+interface Area { name: string; on: boolean; by: string; why: string; set?: boolean }
+
+/** 要做的類別至少要有一項工作：一項都沒勾時，勾第一項真的在做這件事的（參考工作優先）。 */
+function cover(rows: Row[], areas: Area[]): Row[] {
+  const add = new Set<string>();
+  areas.filter(a => a.on).forEach(a => {
+    const list = rows.filter(r => r.area === a.name && r.main);
+    if (!list.length || list.some(r => r.pick || r.exists)) return;
+    add.add((list.find(r => r.from === "客戶需求") || list.find(r => r.from === "參考工作") || list[0]).key);
+  });
+  return add.size ? rows.map(r => (add.has(r.key) ? { ...r, pick: true } : r)) : rows;
 }
 const same = (s: string) => String(s || "").replace(/\s+/g, "").toLowerCase();
 const addDays = (iso: string, n: number) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
@@ -55,6 +69,9 @@ export function TaskPlan({ project, tasks, needs, canSeeFinance, onClose, onDone
   const [useQuote, setUseQuote] = useState(false);
   const [err, setErr] = useState("");
   const [rows, setRows] = useState<Row[] | null>(null);
+  const [areas, setAreas] = useState<Area[]>([]);
+  const areasRef = useRef<Area[]>([]);
+  const putAreas = (next: Area[]) => { areasRef.current = next; setAreas(next); };
   const [similar, setSimilar] = useState<any[]>([]);
   const [summary, setSummary] = useState<string[]>([]);
   const [ask, setAsk] = useState<string[]>([]);
@@ -69,6 +86,15 @@ export function TaskPlan({ project, tasks, needs, canSeeFinance, onClose, onDone
   const fresh = typed.length >= 10 || !!file || useQuote;
   const have = new Set(tasks.map(t => same(t.title)));
   const today = todayIso();
+
+  // 兩段都回來後，讓類別和勾選的工作一致：寫明不用（或自己取消）的，AI 挑了也不列；沒提到但 AI 依經驗挑了的，標成建議
+  useEffect(() => {
+    if (!rows || reading || !Object.keys(state).length) return;
+    const off = new Set(areas.filter(a => !a.on && (a.by === "不用" || a.set)).map(a => a.name));
+    const kept = rows.map(r => (r.area && off.has(r.area) && r.pick ? { ...r, pick: false } : r));
+    const next = areas.map(a => (!a.on && !off.has(a.name) && kept.some(r => r.area === a.name && r.pick && !r.exists) ? { ...a, on: true, by: "建議" } : a));
+    putAreas(next); setRows(cover(kept, next));
+  }, [reading]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const close = () => { if (!rows || confirm("列出來的待辦還沒加入，關閉就不見了。確定關閉？")) onClose(); };
   const need = () => ({
@@ -85,18 +111,25 @@ export function TaskPlan({ project, tasks, needs, canSeeFinance, onClose, onDone
       if (r.truncated) setWarn("項目太多，AI 沒有全部列完，請對照需求檢查有沒有漏掉的。");
       if (part === "pick") {
         const got = new Map<string, any>(r.items.map((x: any) => [x.ref, x]));
-        setRows(l => (l || []).map(x => {
+        setRows(l => cover((l || []).map(x => {
           if (!x.ref) return x;
           const g = got.get(x.ref);
           return { ...x, pick: !!g && !x.exists, why: g?.why || "", ...(g && g.offset !== null ? { offset: g.offset, due: dueOf(g.offset) } : {}) };
-        }));
+        }), areasRef.current));
       } else {
         setSummary(r.summary); setAsk(r.ask);
+        // AI 讀過全文（含 PDF），以它的判斷為準；它說沒提到、但文字裡找得到原句的，還是算有需求
+        const ai = new Map<string, any>((r.areas || []).map((x: any) => [x.name, x]));
+        putAreas(areasRef.current.map(a => {
+          const g = ai.get(a.name);
+          if (!g || a.set || g.need === "沒提到") return a;
+          return { ...a, on: g.need === "要", by: g.need === "要" ? "AI" : "不用", why: g.why || a.why };
+        }));
         setRows(l => {
           const seen = new Set((l || []).map(x => same(x.title)));
-          return (l || []).filter(x => x.from !== "客戶需求").concat(r.items.filter((x: any) => { const k = same(x.title); if (seen.has(k)) return false; seen.add(k); return true; })
+          return cover((l || []).filter(x => x.from !== "客戶需求").concat(r.items.filter((x: any) => { const k = same(x.title); if (seen.has(k)) return false; seen.add(k); return true; })
             .map((x: any, i: number) => ({ key: "N" + i, from: "客戶需求", title: x.title, category: x.category, priority: x.priority, offset: x.offset, due: dueOf(x.offset, x.due),
-              why: x.why, note: "", projects: [], late: 0, exists: have.has(same(x.title)), pick: !have.has(same(x.title)) })));
+              why: x.why, note: "", projects: [], late: 0, exists: have.has(same(x.title)), pick: !have.has(same(x.title)), area: x.area || null, main: !!x.main }))), areasRef.current);
         });
       }
       setState(s => ({ ...s, [part]: "ok" }));
@@ -107,13 +140,17 @@ export function TaskPlan({ project, tasks, needs, canSeeFinance, onClose, onDone
     try {
       const doc = file ? { file_name: file.name, source: kind, ...(await readNeedFile(file)) } : {};
       body.current = { content: typed, use_quote: useQuote, ...doc };
-      const c = await call<any>("plan.candidates", { project_id: project.id });
+      const c = await call<any>("plan.candidates", { project_id: project.id, content: typed, text: (doc as any).text || "", use_quote: useQuote });
       setSimilar(c.similar);
-      // AI 還沒回來（或不能用）時，先勾參考工作；過往專案的由 AI 或同仁挑
-      setRows(c.items.map((x: any) => {
+      const list: Area[] = (c.areas || []).map((a: any) => ({ name: a.name, on: a.need, by: a.by, why: a.why }));
+      putAreas(list);
+      // PDF 只有 AI 讀得到；還沒讀到之前，沒提到的類別不能當成不需要
+      const off = new Set(list.filter(a => !a.on && (a.by === "不用" || !(doc as any).pdf_base64)).map(a => a.name));
+      // AI 還沒回來（或不能用）時，先勾參考工作，需求用不到的類別不勾；過往專案的由 AI 或同仁挑
+      setRows(cover(c.items.map((x: any) => {
         const exists = have.has(same(x.title));
-        return { ...x, key: x.ref, due: dueOf(x.offset), why: "", exists, pick: !exists && x.from === "參考工作" };
-      }));
+        return { ...x, key: x.ref, due: dueOf(x.offset), why: "", exists, pick: !exists && x.from === "參考工作" && !(x.area && off.has(x.area)) && !(x.basic && !list.some(a => a.name === x.area && a.on)) };
+      }), list));
       readPart("pick"); readPart("extra");
     } catch (e) { setErr(e instanceof DOMException ? "讀不到這個檔案，請重新選擇一次。" : (e as Error).message); }
     finally { setStarting(false); }
@@ -122,8 +159,16 @@ export function TaskPlan({ project, tasks, needs, canSeeFinance, onClose, onDone
     if (await run(() => call("plan.addNeed", { project_id: project.id, need: need() }), "已儲存客戶需求")) onDone();
   };
   const set = (key: string, patch: Partial<Row>) => setRows(l => (l || []).map(r => r.key === key ? { ...r, ...patch } : r));
+  const toggleArea = (name: string, on: boolean) => {
+    const next = areas.map(a => (a.name === name ? { ...a, on, set: true } : a));
+    putAreas(next);
+    setRows(l => (on ? cover(l || [], next) : (l || []).map(r => (r.area === name ? { ...r, pick: false } : r))));
+  };
+  const listed = (name: string) => (rows || []).filter(r => r.area === name && (r.pick || r.exists));
+  const gaps = areas.filter(a => a.on && !listed(a.name).length).map(a => a.name);
   const chosen = (rows || []).filter(r => r.pick && !r.exists);
   const add = async () => {
+    if (gaps.length && !confirm("這幾類需要做，但還沒有列工作：" + gaps.join("、") + "。\n確定先不列？")) return;
     const list = chosen.map(r => {
       const out: any = { title: r.title, category: r.category || null, priority: r.priority };
       const note = [r.why ? "依據：" + r.why : "", r.late > 0 ? "過往提醒：以前晚了 " + r.late + " 天" : "", r.note].filter(Boolean).join("\n");
@@ -173,7 +218,7 @@ export function TaskPlan({ project, tasks, needs, canSeeFinance, onClose, onDone
   return (
     <Modal title="核對待辦事項" onClose={close} wide="x">
       {reading && <div className="banner" role="status"><span>AI 正在對照需求與過往專案，約半分鐘到一分鐘。完成後會更新下面的勾選。</span></div>}
-      {failed.map(p => <p key={p} className="error">{p === "pick" ? "AI 沒有挑好參考與過往工作，目前先勾選全部參考工作" : "AI 沒有讀出需求裡的額外工作"}（{state[p].slice(3)}）<button className="btn small" disabled={reading} onClick={() => readPart(p)}>再試一次</button></p>)}
+      {failed.map(p => <p key={p} className="error">{p === "pick" ? "AI 沒有挑好參考與過往工作，目前先依需求文字勾選參考工作" : "AI 沒有讀出需求裡的額外工作"}（{state[p].slice(3)}）<button className="btn small" disabled={reading} onClick={() => readPart(p)}>再試一次</button></p>)}
       {warn && <div className="banner warn"><span>{warn}</span></div>}
       {(summary.length > 0 || ask.length > 0) && <div className="plan-notes">
         {summary.length > 0 && <div><b>需求重點</b><ul>{summary.map((s, i) => <li key={i}>{s}</li>)}</ul></div>}
@@ -183,6 +228,18 @@ export function TaskPlan({ project, tasks, needs, canSeeFinance, onClose, onDone
         <ul>{similar.map(s => <li key={s.id}>{s.name}（{s.start_date ? s.start_date.replace(/-/g, "/") : "日期不明"}・{s.tasks} 項工作）
           {s.success_notes && <span className="block">做得好：{s.success_notes}</span>}{s.improve_notes && <span className="block red">要改進：{s.improve_notes}</span>}</li>)}</ul></details>
         : <p className="muted small">系統裡還沒有類似的過往專案（同類型、同客戶或名稱相近，而且有工作紀錄），這次只對照需求與參考工作。</p>}
+      {areas.length > 0 && <section>
+        <h3>{areas.length} 類工作核對 <small className="muted">有需求就列進待辦・需要 {areas.filter(a => a.on).length} 類{gaps.length > 0 && <span className="red">，{gaps.length} 類還沒列工作</span>}</small></h3>
+        <div className="plan-areas">{areas.map(a => {
+          const mine = listed(a.name), unread = !a.on && !a.by && !!body.current?.pdf_base64 && state.extra !== "ok";
+          return <label key={a.name} className={a.on ? "on" : ""}>
+            <input type="checkbox" checked={a.on} disabled={reading} onChange={e => toggleArea(a.name, e.target.checked)} />
+            <span><b>{a.name}</b>{" "}
+              <small className={unread ? "red" : "muted"}>{a.set ? (a.on ? "自己勾選" : "自己取消") : a.by === "不用" ? "需求寫明不用：" + a.why : a.by === "必備" ? "每案必備" : a.by === "建議" ? "需求沒提到，依經驗建議列入" : a.on ? "需求：" + (a.why || "有提到") : unread ? (reading ? "等 AI 讀檔案" : "檔案沒讀到，請自己核對") : "需求沒提到"}</small>
+              {(a.on || mine.length > 0) && (mine.length ? <small className="block">{mine.slice(0, 3).map(r => r.title).join("、")}{mine.length > 3 ? " 等 " + mine.length + " 項" : ""}</small> : <small className="block red">還沒列工作</small>)}</span>
+          </label>;
+        })}</div>
+      </section>}
       <div className="toolbar">
         <span className="muted small">已選 {chosen.length} 項，負責人先算 PM，加入後可以逐項改</span><span className="spacer" />
         <button className="btn small" disabled={reading} onClick={() => setRows(rows.map(r => ({ ...r, pick: !r.exists })))}>全選</button>

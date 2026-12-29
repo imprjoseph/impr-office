@@ -386,3 +386,10 @@ th .pick { margin: -9px -6px; }
 .print-row input { width: auto; margin-top: 4px; }
 .print-row .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .print-tag.done { background: #e3f1e7; color: #1d6b3a; }
+
+/* 列待辦：每案必核對的工作類別 */
+.plan-areas { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 8px; margin: 6px 0 12px; }
+.plan-areas label { display: flex; gap: 9px; align-items: flex-start; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; cursor: pointer; }
+.plan-areas label.on { background: #f3f8f4; border-color: #b9d3c1; }
+.plan-areas input { flex: none; width: 18px; height: 18px; margin-top: 3px; }
+.plan-areas span { min-width: 0; overflow-wrap: anywhere; }

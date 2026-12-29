@@ -101,6 +101,7 @@ env.aiHandler = (body, url) => {
     return { type: 'message', stop_reason: 'end_turn', usage: { input_tokens: 900, output_tokens: 400 }, content: [{ type: 'text',
       text: (/這次只從/.test(body.system) ? refs.filter((r, i) => i % 5 !== 4).map((r, i) => ({ ref: r[0], offset: null, why: i % 4 === 0 ? '需求有提到' : '' }))
         : [{ summary: ['與會 200 人，需中英同步口譯', '全程直播並提供回放', '茶敘兩場，含素食'], ask: ['直播平台由誰提供帳號？', '貴賓名單何時確定？'] },
+          { area: '媒體', need: '要', why: '活動前發布新聞稿' }, { area: '交通', need: '不用', why: '交通由機關安排' }, { area: '設計', need: '沒提到', why: '' },
           { title: '確認同步口譯人員與口譯間位置', category: '司儀口譯', offset: -30, due: '', priority: '高', why: '需求：中英同步口譯' },
           { title: '直播測試與備援網路', category: '攝影錄影', offset: -3, due: '', priority: '關鍵', why: '需求：全程直播並提供回放' },
           { title: '提送活動手冊初稿給客戶', category: '輸出物', offset: null, due: day(12), priority: '高', why: '需求寫明的日期' }]).map(x => JSON.stringify(x)).join('\n') }] };

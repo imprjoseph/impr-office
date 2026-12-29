@@ -12,6 +12,59 @@ const NEED_TEXT_MAX_ = 8000;
 const PLAN_DOC_MAX_ = 60000;
 const NEED_REQUIRED_ = '列出工作清單前，請先輸入客戶需求，或上傳需求書、報價單（畫面上沒有這一步的話，請重新整理網頁）';
 
+/**
+ * 每案一定要逐類核對的工作：需求有提到就要列出來，不能漏。
+ * keys＝需求裡出現哪些字算有需求；always＝沒提到也要做（skip 的活動類型除外）；
+ * re＝哪些工作屬於這一類；main＝真的在做這件事的工作（沒寫就同 re），一項都沒有時用 task 補上。
+ */
+const PLAN_AREAS_ = [
+  { name: '籌備會議', always: true, keys: /籌備|會議紀錄|工作會議|啟動會|進度/, re: /籌備會|啟動會議|進度會議|工作會議/, task: ['整體時程', '召開籌備會議', -60, '高'] },
+  { name: '場勘', always: true, skip: ['媒體宣傳', '訪查'], keys: /場勘|場地|會場/, re: /場勘/, task: ['場地規劃', '完成場勘', -50, '高'] },
+  { name: '動線規劃', keys: /動線|報到|入場|進場|疏散|分流|人流|攤位|展區|貴賓|接駁/, re: /動線/, main: /動線(規劃|圖|設計)|人流動線|規劃.*動線/, task: ['場地規劃', '規劃動線圖（報到、貴賓、媒體、工作人員、撤場）', -21, '高'] },
+  { name: '設計', keys: /設計|視覺|海報|文宣|邀請卡|素材|影片|KV|EDM/i, re: /主視覺|視覺|設計提案|素材/, task: ['視覺設計', '完成設計稿並請客戶確認', -35, '高'] },
+  { name: '輸出物', keys: /輸出|印刷|印製|背板|手冊|海報|名牌|識別證|桌牌|桌卡|立牌|布條|布旗|旗幟|指引|看板|展板|大圖|講義/, re: /輸出物|送印|印製|背板|手冊|講義|桌牌|桌卡/, cat: '輸出物', task: ['輸出物', '建立輸出物尺寸數量總表', -21, '高'] },
+  { name: '控台', keys: /控台|音響|音控|燈光|燈控|投影|螢幕|直播|轉播|視訊|口譯|舞台|麥克風|播放|LED/i, re: /控台|音控|燈控|播控|場控/, task: ['舞台硬體', '安排控台人員與 cue 表（音控、燈控、播放）', -14, '高'] },
+  { name: '主持人', keys: /主持|司儀|串場|\bMC\b/i, re: /主持人|司儀/, task: ['司儀口譯', '確認主持人與主持稿', -21, '高'] },
+  { name: '工作人員安排', always: true, skip: ['媒體宣傳'], keys: /工作人員|人力|志工|工讀|服務人員/, re: /工作人員|人力|志工|分工表/, main: /分工|排班|人力|安排/, task: ['人力分工', '安排工作人員與分工表', -10, '高'] },
+  { name: '攝影', keys: /攝影|錄影|拍攝|拍照|照片|影像|直播|空拍|花絮/, re: /攝影|錄影|拍攝/, task: ['攝影錄影', '確認攝影人員與拍攝清單', -10, '中'] },
+  { name: '餐點', keys: /餐|茶敘|茶點|便當|點心|飲料|飲水|咖啡|午宴|晚宴|素食/, re: /餐點|餐飲|餐盒|餐廳|茶敘|茶點|便當|午宴|晚宴/, task: ['餐飲伴手禮', '確認餐點規格及數量', -14, '中'] },
+  { name: '交通', keys: /交通|接送|接駁|接機|送機|遊覽車|巴士|停車|高鐵|車輛|派車|航班|機票/, re: /交通(?!管制)|接送|接駁|接機|航班|停車/, task: ['交通住宿', '確認交通與接送安排', -21, '中'] },
+  { name: '媒體', keys: /媒體|記者|新聞|採訪|露出|曝光|社群|廣告|宣傳/, re: /媒體|新聞稿|採訪|記者|社群|廣告/, task: ['媒體社群', '媒體邀訪、新聞稿及採訪通知', -14, '中'] },
+  { name: '貴賓接待', keys: /貴賓|嘉賓|外賓|長官|首長|部長|署長|局長|市長|縣長|致詞|接待|剪綵|VIP/i, re: /貴賓|禮賓/, main: /貴賓.*接待|接待.*貴賓|禮賓/, task: ['講師貴賓', '安排貴賓接待（名單、接待人員、休息室、座位）', -14, '高'] },
+  { name: '保險', always: true, skip: ['媒體宣傳', '訪查'], keys: /保險|責任險|意外險/, re: /保險|責任險/, task: ['保險安全', '完成公共意外責任險', -7, '關鍵'] },
+  { name: '結案', always: true, keys: /結案|驗收|成果報告|核銷/, re: /結案|成果報告|成效報告|驗收文件|驗收請款/, task: ['驗收結案', '提交成果報告及驗收結案', 14, '關鍵'] },
+];
+const NOT_NEEDED_ = '不用|不需|不必|無需|無須|毋須|免(?!費)|不含|不包含|不包括|不提供|不安排';
+
+/** 這項工作屬於哪一類（括號裡的說明不算）；main 表示這一類有它就算列了。 */
+function planAreaOf_(title, category) {
+  const t = String(title || '').replace(/（[^）]*）|\([^)]*\)/g, '');
+  const a = PLAN_AREAS_.find(x => x.re.test(t)) || PLAN_AREAS_.find(x => x.cat && x.cat === category);
+  return a ? { area: a.name, main: (a.main || a.re).test(t) || (!!a.cat && a.cat === category) } : { area: null, main: false };
+}
+
+/** 逐類對照需求文字：有提到、寫明不用、或沒提到；附上需求裡的那一句，讓同仁看得到依據。 */
+function planAreaNeeds_(text, type) {
+  const clauses = String(text || '').split(/[，,。；;！!？?｜|\n\r]+/).map(x => x.trim()).filter(Boolean);
+  return PLAN_AREAS_.map(a => {
+    let no = '';
+    const flags = a.keys.flags;
+    const before = new RegExp('(' + NOT_NEEDED_ + ')[^但只]*(' + a.keys.source + ')', flags);
+    const after = new RegExp('(' + a.keys.source + ')[^、但]*(自理|自備|不用|不需要|不必)', flags);
+    const hit = clauses.find(c => {
+      if (!a.keys.test(c)) return false;
+      if (!before.test(c) && !after.test(c)) return true;
+      no = no || c;
+      return false;
+    });
+    const always = !!a.always && (a.skip || []).indexOf(type) === -1;
+    const out = (need, by, why) => ({ name: a.name, need, by, why: String(why || '').slice(0, 60) });
+    if (hit) return out(true, '需求', hit);
+    if (no) return out(false, '不用', no);
+    return always ? out(true, '必備', '') : out(false, '', '');
+  });
+}
+
 function normalizeNeed_(data) {
   const n = Object.assign({}, data);
   if (NEED_SOURCES.indexOf(n.source) === -1) throw new AppError(ERROR_CODES.VALIDATION, '需求來源不正確');
@@ -65,8 +118,15 @@ const PlanService = {
       .sort((a, b) => b.score - a.score || String(b.p.start_date || '').localeCompare(String(a.p.start_date || ''))).slice(0, 4).map(x => x.p);
   },
 
+  /** 需求裡看得到的文字：這次輸入的、檔案轉出的文字、報價單品項、先前存過的（「要向客戶確認」的問題不算需求）。 */
+  needText_(projectId, input, ctx) {
+    const quote = input.use_quote === true ? ContractService.fromQuote(projectId, ctx).items.map(q => q.title + ' ' + (q.detail || '')) : [];
+    const saved = this.forProject(projectId).slice(-5).map(n => [n.content, String(n.summary || '').split('要向客戶確認')[0]].filter(Boolean).join('\n'));
+    return [String(input.content || '').slice(0, NEED_TEXT_MAX_), String(input.text || '').slice(0, PLAN_DOC_MAX_)].concat(quote, saved).filter(Boolean).join('\n');
+  },
+
   /** 可以挑的工作：參考工作＋類似專案做過的（同名合併）。ref 是給 AI 用的短代號，同一份資料算出來固定不變。 */
-  candidates(projectId) {
+  candidates(projectId, input, ctx) {
     const project = repo_('projects').findById(projectId);
     if (!project) throw new AppError(ERROR_CODES.NOT_FOUND, '找不到專案');
     const byProject = {};
@@ -95,8 +155,15 @@ const PlanService = {
       if (seen[k].projects.indexOf(p.name) === -1) seen[k].projects.push(p.name);
       if (t.done_at && t.due_date) seen[k].late = Math.max(seen[k].late, daysBetween_(t.due_date, String(t.done_at).slice(0, 10)));
     }));
+    // 必核對的類別至少要有一項可以挑：參考與過往都沒有時，補上預設的工作
+    items.forEach(x => Object.assign(x, planAreaOf_(x.title, x.category)));
+    PLAN_AREAS_.forEach(a => {
+      if (items.some(x => x.area === a.name && x.main)) return;
+      items.push({ from: '參考工作', category: a.task[0], title: a.task[1], offset: a.task[2], priority: a.task[3], projects: [], late: 0, note: '', area: a.name, main: true, basic: true });
+    });
     return {
       start_date: project.start_date || null, project_type: project.project_type || '其他',
+      areas: input ? planAreaNeeds_(this.needText_(projectId, input, ctx), project.project_type || '其他') : [],
       items: items.map((x, i) => Object.assign({ ref: 'A' + (i + 1) }, x)),
       similar: similar.map(p => ({ id: p.id, name: p.name, code: p.code, start_date: p.start_date || null, tasks: byProject[p.id].length,
         success_notes: p.success_notes || null, improve_notes: p.improve_notes || null })),
@@ -126,9 +193,11 @@ const PlanService = {
       'offset 是截止日與活動日差幾天，活動前為負、活動後為正。輸出 JSON Lines：每行一個完整 JSON 物件，不要陣列、不要程式碼框、不要其他文字。';
     const system = role + (input.part === 'pick'
       ? '\n這次只從「可挑的工作」選出這個專案需要做的。需求明顯用不到的不要選；一般活動必備的（合約、保險、進撤場、驗收請款等）要保留；過往專案特有、和這案無關的不要選。' +
+        '以下類別只要需求有關，就一定要選到至少一項對應的工作：' + PLAN_AREAS_.map(a => a.name).join('、') + '。' +
         '以前曾經延誤的，offset 可以提早。每行：{"ref":"代號","offset":整數或 null（沿用原本）,"why":"和需求的關係或過往經驗，20 字內，沒有特別理由就空字串"}'
       : '\n這次只列「需求裡有要求、但可挑的工作沒有涵蓋」的事，不要重複可挑的工作。每項要具體、可以指派與驗收，不要空泛的話；只根據需求，不要自己編數字或人名。' +
         '第一行是 {"summary":["需求重點，每點 40 字內，最多 8 點，數字與規格照抄"],"ask":["需求沒講清楚、會影響執行、該向客戶確認的事，最多 6 點"]}，' +
+        '接著逐類核對下列 ' + PLAN_AREAS_.length + ' 類工作，每類一行、一類都不能少：{"area":"類別","need":"要、不用、沒提到 三選一","why":"需求原文重點，30 字內"}，類別是：' + PLAN_AREAS_.map(a => a.name).join('、') + '。' +
         '之後每行一項，最多 25 項：{"title":"要做的事（25 字內）","category":"分類","offset":整數或 null,"due":"需求寫明的日期 YYYY-MM-DD 或空字串","priority":"關鍵、高、中、低","why":"對應的需求原文重點，40 字內"}' +
         '\ncategory 只能是：' + TASK_CATEGORIES.join('、') + '。');
     const lessons = c.similar.filter(p => p.success_notes || p.improve_notes).map(p => '- ' + p.name +
@@ -150,7 +219,7 @@ const PlanService = {
     const s = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
     const offset = v => (Number.isInteger(v) && v >= -400 && v <= 400 ? v : null);
     const list = v => (Array.isArray(v) ? v : []).map(x => s(x, 200)).filter(Boolean).slice(0, 10);
-    const known = {}, out = { items: [], summary: [], ask: [], truncated: /【AI 輸出長度已達上限/.test(res.text) };
+    const known = {}, out = { items: [], summary: [], ask: [], areas: [], truncated: /【AI 輸出長度已達上限/.test(res.text) };
     c.items.forEach(i => { known[i.ref] = true; });
     let parsed = 0;
     // 一行一項：最後一行被截斷時，前面的照樣能用
@@ -163,9 +232,15 @@ const PlanService = {
         if (known[o.ref]) { known[o.ref] = false; out.items.push({ ref: o.ref, offset: offset(o.offset), why: s(o.why, 100) }); }
         return;
       }
+      if (o.area) {
+        const a = PLAN_AREAS_.find(x => x.name === String(o.area).trim());
+        if (a && ['要', '不用', '沒提到'].indexOf(o.need) !== -1 && !out.areas.some(x => x.name === a.name)) out.areas.push({ name: a.name, need: o.need, why: s(o.why, 60) });
+        return;
+      }
       if (o.summary || o.ask) { out.summary = list(o.summary); out.ask = list(o.ask); }
       if (!s(o.title, 1) || out.items.length >= 40) return;
-      out.items.push({ title: s(o.title, 80), category: TASK_CATEGORIES.indexOf(o.category) !== -1 ? o.category : '整體時程', offset: offset(o.offset),
+      const category = TASK_CATEGORIES.indexOf(o.category) !== -1 ? o.category : '整體時程';
+      out.items.push({ title: s(o.title, 80), category, ...planAreaOf_(o.title, category), offset: offset(o.offset),
         due: /^\d{4}-\d{2}-\d{2}$/.test(String(o.due || '')) && !isNaN(Date.parse(o.due)) ? o.due : '',
         priority: TASK_PRIORITIES.indexOf(o.priority) !== -1 ? o.priority : '中', why: s(o.why, 200) });
     });
@@ -188,7 +263,8 @@ const PlanService = {
 function planRoutes_() {
   const need = p => pickAllowed_(p.need || {}, NEED_FIELDS_, '客戶需求');
   return {
-    'plan.candidates': { roles: INTERNAL_ROLES_, prefetch: ['projects', 'project_tasks', 'task_templates'], handler: p => PlanService.candidates(requireString_(p, 'project_id')) },
+    'plan.candidates': { roles: INTERNAL_ROLES_, prefetch: ['projects', 'project_tasks', 'task_templates', 'project_needs'], handler: (p, ctx) =>
+      PlanService.candidates(requireString_(p, 'project_id'), { content: p.content, text: p.text, use_quote: p.use_quote }, ctx) },
     'plan.read': { roles: INTERNAL_ROLES_, handler: (p, ctx) => {
       requireString_(p, 'project_id');
       return PlanService.read(pickAllowed_(p, ['project_id', 'part', 'source', 'content', 'file_name', 'pdf_base64', 'text', 'use_quote'], '需求'), ctx);
