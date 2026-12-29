@@ -301,7 +301,7 @@ const TaskService = {
 
   /** 通用範本＋該活動類型的參考工作項目（新增專案時一次產生）。 */
   createFromTemplates(project, ctx) {
-    return this.insertMany_(templatesFor_(project).map(t => taskFromTemplate_(project, t)), ctx);
+    return this.insertMany_(foldProgressMeetings_(templatesFor_(project).map(t => taskFromTemplate_(project, t))), ctx);
   },
 
   /**
@@ -312,7 +312,7 @@ const TaskService = {
     const project = repo_('projects').findById(projectId);
     if (!project) throw new AppError(ERROR_CODES.NOT_FOUND, '找不到專案');
     const have = {};
-    repo_('project_tasks').findWhere(t => t.project_id === projectId).forEach(t => { have[normName_(t.title)] = true; });
+    repo_('project_tasks').findWhere(t => t.project_id === projectId).forEach(t => { have[taskKey_(t.title)] = true; });
     return {
       project_type: project.project_type || '其他',
       start_date: project.start_date || null,
@@ -320,7 +320,7 @@ const TaskService = {
         template_id: t.id, category: t.category, title: t.title, priority: t.priority || '中', role: t.role || null,
         offset_days: Number(t.offset_days) || 0,
         due_date: project.start_date ? addDays_(project.start_date, Number(t.offset_days) || 0) : null,
-        exists: !!have[normName_(t.title)],
+        exists: !!have[taskKey_(t.title)],
       })).sort((x, y) => x.offset_days - y.offset_days),
     };
   },
@@ -335,9 +335,9 @@ const TaskService = {
       const want = {};
       templateIds.forEach(id => { want[id] = true; });
       const have = {};
-      repo_('project_tasks').findWhere(t => t.project_id === projectId).forEach(t => { have[normName_(t.title)] = true; });
-      const picked = templatesFor_(project).filter(t => want[t.id] && !have[normName_(t.title)]);
-      return this.insertMany_(picked.map(t => taskFromTemplate_(project, t)), ctx);
+      repo_('project_tasks').findWhere(t => t.project_id === projectId).forEach(t => { have[taskKey_(t.title)] = true; });
+      const picked = templatesFor_(project).filter(t => want[t.id] && !have[taskKey_(t.title)]);
+      return this.insertMany_(foldProgressMeetings_(picked.map(t => taskFromTemplate_(project, t))), ctx);
     });
   },
 
@@ -351,7 +351,7 @@ const TaskService = {
       from_start_date: c.from.start_date || null, start_date: c.project.start_date || null, pm_account: c.project.pm_account || null,
       items: c.tasks.map(t => ({
         id: t.id, category: t.category, title: t.title, priority: t.priority || '中', status: t.status,
-        owner_account: c.activeOwner(t.owner_account), due_date: c.shift(t.due_date), exists: !!c.have[normName_(t.title)],
+        owner_account: c.activeOwner(t.owner_account), due_date: c.shift(t.due_date), exists: !!c.have[taskKey_(t.title)],
       })),
     };
   },
@@ -366,12 +366,12 @@ const TaskService = {
       assertNeeds_(projectId);
       const want = {};
       taskIds.forEach(id => { want[id] = true; });
-      return this.insertMany_(c.tasks.filter(t => want[t.id] && !c.have[normName_(t.title)]).map(t => ({
+      return this.insertMany_(foldProgressMeetings_(c.tasks.filter(t => want[t.id] && !c.have[taskKey_(t.title)]).map(t => ({
         project_id: projectId, category: t.category, title: t.title, priority: t.priority || '中', note: t.note || null,
         start_date: c.shift(t.start_date), due_date: c.shift(t.due_date),
         owner_account: (keepOwners && c.activeOwner(t.owner_account)) || c.project.pm_account || null,
         assistant_account: (keepOwners && c.activeOwner(t.assistant_account)) || null,
-      })), ctx);
+      }))), ctx);
     });
   },
 
@@ -384,12 +384,12 @@ const TaskService = {
       if (!project) throw new AppError(ERROR_CODES.NOT_FOUND, '找不到專案');
       assertNeeds_(projectId);
       const have = {};
-      repo_('project_tasks').findWhere(t => t.project_id === projectId).forEach(t => { have[normName_(t.title)] = true; });
+      repo_('project_tasks').findWhere(t => t.project_id === projectId).forEach(t => { have[taskKey_(t.title)] = true; });
       const now = nowIso_();
-      return this.insertMany_(records.filter(t => !have[normName_(t.title)]).map(t => Object.assign({}, t, {
+      return this.insertMany_(foldProgressMeetings_(records.filter(t => !have[taskKey_(t.title)]).map(t => Object.assign({}, t, {
         project_id: projectId, owner_account: t.owner_account || project.pm_account || null,
         done_at: TASK_DONE_STATUSES_.indexOf(t.status) !== -1 ? now : null,
-      })), ctx);
+      }))), ctx);
     });
   },
 
@@ -723,7 +723,7 @@ function copyContext_(projectId, fromId) {
   const from = repo_('projects').findById(fromId);
   if (!from) throw new AppError(ERROR_CODES.NOT_FOUND, '找不到要複製的專案');
   const have = {};
-  repo_('project_tasks').findWhere(t => t.project_id === projectId).forEach(t => { have[normName_(t.title)] = true; });
+  repo_('project_tasks').findWhere(t => t.project_id === projectId).forEach(t => { have[taskKey_(t.title)] = true; });
   const active = {};
   repo_('people').findAll().forEach(p => { if (p.active !== false) active[p.account] = true; });
   const days = project.start_date && from.start_date ? daysBetween_(from.start_date, project.start_date) : null;
@@ -733,6 +733,26 @@ function copyContext_(projectId, fromId) {
     shift: date => (date && days !== null ? addDays_(date, days) : null),
     activeOwner: account => (account && active[account] ? account : null),
   };
+}
+
+/** 比對「專案裡已經有這項工作」用的名稱。進度會議不管寫 T-30、第幾次，都算同一項。 */
+function taskKey_(title) {
+  const t = String(title || '').replace(/\s+/g, '');
+  return /^(第[一二三四五六七八九十0-9]+次)?進度會議([（(](T[-－–]?[0-9]+|第[^）)]+次)[）)])?$/i.test(t) ? '進度會議' : normName_(title);
+}
+
+/** 整批加入時，好幾次進度會議併成一項：截止日取最後一次，各次的時間與重點寫在備註。 */
+function foldProgressMeetings_(tasks) {
+  const list = tasks.filter(t => taskKey_(t.title) === '進度會議');
+  if (list.length < 2) return tasks;
+  const byDue = list.slice().sort((a, b) => String(a.due_date || '').localeCompare(String(b.due_date || '')));
+  const lines = byDue.map(t => {
+    const inner = /[（(]([^）)]*)[）)]/.exec(t.title);
+    const focus = String(t.note || '').split('\n').filter(x => x.trim() && !/^完成判斷：/.test(x)).map(x => x.replace(/^提醒：/, '')).join('；');
+    return '・' + (inner ? inner[1] : t.due_date || t.title) + (focus ? '：' + focus : '');
+  });
+  const one = Object.assign({}, byDue[byDue.length - 1], { title: '進度會議', note: '各次重點\n' + lines.join('\n') });
+  return tasks.filter(t => list.indexOf(t) === -1 || t === list[0]).map(t => (t === list[0] ? one : t));
 }
 
 function taskFromTemplate_(project, t) {

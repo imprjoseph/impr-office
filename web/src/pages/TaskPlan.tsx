@@ -26,7 +26,8 @@ function cover(rows: Row[], areas: Area[]): Row[] {
   });
   return add.size ? rows.map(r => (add.has(r.key) ? { ...r, pick: true } : r)) : rows;
 }
-const same = (s: string) => String(s || "").replace(/\s+/g, "").toLowerCase();
+/** 比對同名工作；進度會議不管寫第幾次、T-30，都算同一項（後端 taskKey_ 也這樣判斷）。 */
+const same = (s: string) => { const t = String(s || "").replace(/\s+/g, "").toLowerCase(); return /^(第[一二三四五六七八九十0-9]+次)?進度會議([（(](T[-－–]?[0-9]+|第[^）)]+次)[）)])?$/i.test(t) ? "進度會議" : t; };
 const addDays = (iso: string, n: number) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 
 /** 需求書用 PDF、Word；報價單常是 Excel，轉成文字再讀。 */

@@ -146,7 +146,7 @@ module.exports = (test, { assert }) => {
 
     const { tasks } = call('hazel', 'project.create', { record: { name: '新品記者會', project_type: '記者會', start_date: '2027-03-20' }, applyTemplate: true, needs: '測試用的客戶需求內容' });
     const titles = tasks.map(t => t.title);
-    ['確認合約、報價與工作範圍', '完成第一次場勘', '進度會議（T-14）', '確認舞台、燈光、音響及投影', '燈光、音響進場架設與測試',
+    ['確認合約、報價與工作範圍', '完成第一次場勘', '進度會議', '確認舞台、燈光、音響及投影', '燈光、音響進場架設與測試',
       '軟硬體測試與備援（簡報電腦、投影、報到系統）', '完成新聞稿及採訪通知', '擬定記者會流程與發言口徑'].forEach(k => assert.ok(titles.includes(k), k));
     assert.ok(!titles.includes('報名系統上線'));
     assert.ok(!titles.includes('表演節目安排'));
@@ -459,5 +459,37 @@ module.exports = (test, { assert }) => {
     assert.strictEqual(next(have, '2027-08-01', '2027-02-10'), '11602016');
     assert.strictEqual(next([], '2026-11-01', '2027-02-10'), '11602001');
     assert.throws(() => next(['11512999'], null, '2026-12-24'), /用完/);
+  });
+
+  test('[進度會議] 只列一項、各次重點寫備註：範本、複製、匯入都合併；專案已有 T-30 寫法的不再加；舊範本汰換，主管改過的保留', ({ app, call, properties }) => {
+    const repo = app.repo_('task_templates');
+    app.withScriptLock_(() => repo.insertMany([30, 14, 7].map(n => ({ category: '整體時程', title: '進度會議（T-' + n + '）', offset_days: -n, tip: '重點' + n })), 'system'));
+    const mine = repo.findAll().find(t => t.title === '進度會議（T-14）');
+    app.withScriptLock_(() => repo.updateMany({ [mine.id]: { tip: '主管改的' } }, 'boss'));
+    properties.TEMPLATE_SEED_VERSION = '4';
+    app.ensureTemplateSeed_();
+    assert.strictEqual(repo.findAll().filter(t => /^進度會議/.test(t.title)).map(t => t.title).sort().join('|'), '進度會議|進度會議（T-14）');
+    const mk = (name, extra) => call('hazel', 'project.create', Object.assign({ record: { name, start_date: '2027-05-31' }, needs: '測試用的客戶需求內容' }, extra)).project;
+    const meetings = id => call('hazel', 'project.get', { id }).tasks.filter(t => /進度會議/.test(t.title));
+    const a = mk('範本', { applyTemplate: true });
+    assert.strictEqual(meetings(a.id).length, 1);
+    assert.strictEqual(meetings(a.id)[0].due_date, '2027-05-24');
+    ['T-30：逐項檢視', '主管改的', 'T-7：鎖定流程'].forEach(k => assert.ok(meetings(a.id)[0].note.includes(k), k));
+    // Excel 匯入三次：併成一項，其他工作不動
+    const b = mk('匯入');
+    call('hazel', 'task.importMany', { project_id: b.id, tasks: [{ title: '進度會議（T-7）', due_date: '2027-05-24', note: '鎖定名單' }, { title: '其他' }, { title: '第一次進度會議', due_date: '2027-05-01', note: '看紅燈' }, { title: '進度會議紀錄歸檔' }] });
+    const got = call('hazel', 'project.get', { id: b.id }).tasks;
+    assert.deepStrictEqual(got.map(t => t.title).sort(), ['其他', '進度會議', '進度會議紀錄歸檔'].sort());
+    const one = got.find(t => t.title === '進度會議');
+    assert.deepStrictEqual([one.due_date, one.note], ['2027-05-24', '各次重點\n・2027-05-01：看紅燈\n・T-7：鎖定名單']);
+    // 舊專案有三次的寫法：複製過來也併成一項；自己已經有的不再加
+    const old = mk('舊案');
+    ['T-30', 'T-14'].forEach(x => call('hazel', 'task.create', { project_id: old.id, record: { title: '進度會議（' + x + '）', due_date: x === 'T-30' ? '2027-05-01' : '2027-05-17' } }));
+    const c = mk('複製', { copyFrom: old.id });
+    assert.deepStrictEqual(meetings(c.id).map(t => [t.title, t.due_date]), [['進度會議', '2027-05-17']]);
+    const p = call('hazel', 'task.templatePreview', { project_id: old.id }).items.filter(i => /^進度會議/.test(i.title));
+    assert.ok(p.length && p.every(i => i.exists));
+    const cand = call('hazel', 'plan.candidates', { project_id: b.id }).items.filter(i => /進度會議/.test(i.title) && !/歸檔/.test(i.title));
+    assert.strictEqual(cand.length, 1);
   });
 };
