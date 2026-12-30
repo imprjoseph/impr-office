@@ -54,7 +54,7 @@ const COLUMN_LABELS_ = {
     quoted_at: '報價日期', quote_price: '對客戶報價' },
   project_changes: { project_id: '專案', kind: '增減', description: '說明', quote_delta: '報價增減', cost_delta: '成本增減', change_date: '日期', note: '備註' },
   expense_claims: { claimant_account: '申請人', project_id: '專案', budget_line_id: '預算科目', dept: '部門', category: '費用類別', description: '說明',
-    amount: '金額', receipt_date: '單據日期', trip: '出差資料', receipt_no: '單據號碼', receipt_url: '單據連結', payee: '受款類型', supplier_id: '供應商',
+    amount: '金額', receipt_date: '單據日期', trip: '出差資料', advance_done: '暫支款報完', returns: '繳回紀錄', receipt_no: '單據號碼', receipt_url: '單據連結', payee: '受款類型', supplier_id: '供應商',
     status: '狀態', submitted_at: '送出時間', approver_account: '審核主管', approved_at: '核准時間', review_note: '審核意見', paid_by: '付款人',
     paid_at: '付款時間', pay_note: '付款備註', payee_name: '受款人', payee_bank: '受款帳戶', items: '明細', claim_date: '請款日期',
     pay_plan: '付款計畫', payments: '付款紀錄', paid_amount: '已付金額', parent_id: '續前筆請款', printed_at: '列印時間', printed_by: '列印人' },

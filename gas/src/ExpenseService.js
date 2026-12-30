@@ -13,7 +13,7 @@ const EXPENSE_STATUS = {
 };
 const EXPENSE_LABELS_ = { draft: '草稿', submitted: '待主管核准', approved: '待付款', paid: '已付款', rejected: '已退回' };
 const EXPENSE_FIELDS_ = ['project_id', 'budget_line_id', 'dept', 'category', 'description', 'amount', 'receipt_date',
-  'receipt_no', 'receipt_url', 'payee', 'supplier_id', 'payee_name', 'payee_bank', 'items', 'claim_date', 'pay_plan', 'parent_id', 'trip'];
+  'receipt_no', 'receipt_url', 'payee', 'supplier_id', 'payee_name', 'payee_bank', 'items', 'claim_date', 'pay_plan', 'parent_id', 'trip', 'advance_done'];
 const TRIP_TASKS_ = ['執行', '督導', '場勘', '進撤場', '其他'];
 const EXPENSE_PAY_KINDS_ = ['預付款', '分次款', '尾款'];
 // 舊版（單筆）付款方式：代墊（付給申請人）、付給廠商、公司卡支付。舊資料照常讀得到。
@@ -160,7 +160,10 @@ const ExpenseService = {
     let removed = null;
     return this.transition_(id, expected, ctx, e => {
       requireFrom_(e, [EXPENSE_STATUS.APPROVED, EXPENSE_STATUS.PAID]);
-      if (isAdvance_(e) && advanceSettled_(repo_('expense_claims').findAll())[e.id]) throw new AppError(ERROR_CODES.VALIDATION, '這筆暫支款已經有報銷沖銷，不能撤銷付款');
+      if (isAdvance_(e)) {
+        const info = advanceInfo_(e, advanceHistory_(repo_('expense_claims').findAll()));
+        if (info.settled || info.returned) throw new AppError(ERROR_CODES.VALIDATION, '這筆暫支款已經有報銷沖銷或繳回紀錄，不能撤銷付款');
+      }
       const payments = jsonList_(e.payments);
       if (!payments.length) throw new AppError(ERROR_CODES.VALIDATION, '這筆請款沒有付款紀錄可以撤銷');
       removed = payments.pop();
@@ -248,16 +251,65 @@ const ExpenseService = {
     });
   },
 
+  /** 暫支款沒花完，同仁繳回：會計登記金額與日期。可以分次繳，不能超過還沒報銷的餘額。 */
+  returnAdvance(id, expected, p, ctx) {
+    requireRole_(ctx, [ROLES.ACCOUNTANT, ROLES.ADMIN], '登記繳回');
+    let amount = 0;
+    return this.transition_(id, expected, ctx, e => {
+      if (!isAdvance_(e)) throw new AppError(ERROR_CODES.VALIDATION, '只有同仁暫支款可以登記繳回');
+      const left = advanceInfo_(e, advanceHistory_(repo_('expense_claims').findAll())).left;
+      amount = round2_(p.amount);
+      if (!(amount > 0)) throw new AppError(ERROR_CODES.VALIDATION, '繳回金額必須大於 0');
+      if (amount > left) throw new AppError(ERROR_CODES.VALIDATION, '繳回金額 ' + amount + ' 超過還沒報銷的餘額 ' + left);
+      const date = p.date ? String(p.date).slice(0, 10) : todayIso_();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new AppError(ERROR_CODES.VALIDATION, '繳回日期格式錯誤');
+      return { returns: JSON.stringify(jsonList_(e.returns).concat([{ amount, date, note: p.note ? String(p.note).slice(0, 200) : null, by: ctx.account, at: nowIso_() }])) };
+    }, () => ['expense.advanceReturn', { amount }]);
+  },
+
+  /** 撤銷最後一筆繳回（登記錯時用）。 */
+  undoReturn(id, expected, ctx) {
+    requireRole_(ctx, [ROLES.ACCOUNTANT, ROLES.ADMIN], '撤銷繳回');
+    let removed = null;
+    return this.transition_(id, expected, ctx, e => {
+      const list = jsonList_(e.returns);
+      if (!list.length) throw new AppError(ERROR_CODES.VALIDATION, '沒有繳回紀錄可以撤銷');
+      removed = list.pop();
+      return { returns: list.length ? JSON.stringify(list) : null };
+    }, () => ['expense.undoAdvanceReturn', { amount: removed.amount, date: removed.date }]);
+  },
+
+  /**
+   * 報銷表要印的資料：金額一律以系統現在存的為準。用到的暫支款附上預算項目、這次之前報過的與繳回的。
+   * 送出後才能印（草稿還會改）。
+   */
+  form(id, ctx) {
+    const rows = repo_('expense_claims').findAll();
+    const e = rows.find(x => x.id === id);
+    if (!e || !(e.claimant_account === ctx.account || e.approver_account === ctx.account || hasRole_(ctx, FINANCE_ROLES_))) throw new AppError(ERROR_CODES.NOT_FOUND, '找不到這筆報銷');
+    if (e.status !== EXPENSE_STATUS.SUBMITTED && !expenseCounted_(e.status)) throw new AppError(ERROR_CODES.VALIDATION, '送出後才能導出報銷表');
+    const when = String(e.submitted_at || e.created_at);
+    const ids = (expenseItems_(e) || []).map(it => it.advance_ref).filter((x, i, all) => x && all.indexOf(x) === i);
+    const history = advanceHistory_(rows, id);
+    const advances = rows.filter(x => ids.indexOf(x.id) !== -1).map(x => ({
+      id: x.id, description: x.description, received: expensePaid_(x),
+      items: (expenseItems_(x) || []).map(it => ({ item: it.item, note: it.note, amount: it.amount })),
+      before: (history[x.id] || []).filter(h => h.at < when),
+      returned: round2_(jsonList_(x.returns).filter(y => String(y.at || '') < when).reduce((s, y) => s + Number(y.amount), 0)),
+    }));
+    return { claim: e, advances };
+  },
+
   /** 我領到的（或我申請的）暫支款：報銷時選哪一筆當預算。含已經沖完的，導出報銷表要用；left 是還能沖銷多少。 */
   advances(ctx) {
     const rows = repo_('expense_claims').findAll();
-    const settled = advanceSettled_(rows);
+    const history = advanceHistory_(rows);
     return sortBy_(rows.filter(e => expenseCounted_(e.status) && isAdvance_(e) && expensePaid_(e) > 0 &&
       (e.claimant_account === ctx.account || expenseItems_(e)[0].payer_account === ctx.account)), 'created_at').reverse()
-      .map(e => Object.assign({}, e, { advance: { settled: settled[e.id] || 0, left: round2_(expensePaid_(e) - (settled[e.id] || 0)) } }));
+      .map(e => Object.assign({}, e, { advance: advanceInfo_(e, history) }));
   },
 
-  /** scope：mine 我的、approve 待我核准、pay 待付款（會計）、all 全部（財務角色）。 */
+  /** scope：mine 我的、approve 待我核准、pay 待付款（會計）、advance 還沒結清的暫支款（會計）、all 全部（財務角色）。 */
   list(scope, ctx) {
     const rows = repo_('expense_claims').findAll();
     let out;
@@ -268,6 +320,10 @@ const ExpenseService = {
     } else if (scope === 'pay') {
       requireRole_(ctx, [ROLES.ACCOUNTANT, ROLES.ADMIN], '查看待付款');
       out = rows.filter(e => e.status === EXPENSE_STATUS.APPROVED);
+    } else if (scope === 'advance') {
+      requireRole_(ctx, [ROLES.ACCOUNTANT, ROLES.ADMIN], '查看未結清的暫支款');
+      const h = advanceHistory_(rows);
+      out = rows.filter(e => expenseCounted_(e.status) && isAdvance_(e) && advanceInfo_(e, h).left > 0);
     } else if (scope === 'all') {
       requireRole_(ctx, FINANCE_ROLES_, '查看全部請款');
       out = rows;
@@ -278,11 +334,11 @@ const ExpenseService = {
     const over = overBudgetByClaim_(rows, allLines);
     const projects = indexBy_(repo_('projects').findAll(), 'id');
     const groups = expenseGroups_(rows);
-    const settled = advanceSettled_(rows);
+    const history = advanceHistory_(rows);
     return sortBy_(out, 'created_at').reverse().map(e => {
       const extra = {};
       if (groups[e.parent_id || e.id]) extra.group = groups[e.parent_id || e.id];
-      if (isAdvance_(e)) extra.advance = { settled: settled[e.id] || 0, left: round2_(expensePaid_(e) - (settled[e.id] || 0)) };
+      if (isAdvance_(e)) extra.advance = advanceInfo_(e, history);
       if (!expenseItems_(e) && e.budget_line_id && lines[e.budget_line_id]) extra.budget_line_label = lines[e.budget_line_id].category + '／' + lines[e.budget_line_id].item;
       if (over[e.id]) {
         const o = over[e.id];
@@ -410,6 +466,7 @@ function normalizeExpense_(data, claimant) {
       note: r.note ? String(r.note).trim() : null,
       pay_method: payMethod, payer_account: person ? (r.payer_account || claimant || null) : null, advance_date: advanceDate,
       ...(payMethod === '暫借款' && r.advance_ref ? { advance_ref: String(r.advance_ref) } : {}),
+      ...(r.same_receipt ? { same_receipt: true } : {}), // 同一張單據拆成兩列（一部分用暫支款、超過的代墊）
       voucher_type: advance ? null : r.voucher_type || null, voucher_no: !advance && r.voucher_no ? String(r.voucher_no).trim() : null,
       project_id: alloc.length === 1 ? alloc[0].project_id : null, alloc, ...(prepay ? { prepay } : {}),
     };
@@ -509,21 +566,36 @@ function assertOneGroup_(e) {
   }
 }
 
-/** 每張暫支款已經沖銷多少：{ 暫支款 id: 金額 }。草稿和退回的不算。 */
-function advanceSettled_(rows, exceptId) {
+/** 每張暫支款分幾次報過：{ 暫支款 id: [每次的摘要，依送出先後] }。草稿和退回的不算。 */
+function advanceHistory_(rows, exceptId) {
   const out = {};
-  rows.filter(e => e.id !== exceptId && (expenseCounted_(e.status) || e.status === EXPENSE_STATUS.SUBMITTED)).forEach(e =>
-    (expenseItems_(e) || []).forEach(it => { if (it.advance_ref) out[it.advance_ref] = round2_((out[it.advance_ref] || 0) + Number(it.amount)); }));
+  rows.filter(e => e.id !== exceptId && (expenseCounted_(e.status) || e.status === EXPENSE_STATUS.SUBMITTED)).forEach(e => {
+    const mine = {};
+    (expenseItems_(e) || []).forEach(it => { if (it.advance_ref) (mine[it.advance_ref] = mine[it.advance_ref] || []).push({ item: it.item, amount: Number(it.amount) }); });
+    Object.keys(mine).forEach(id => (out[id] = out[id] || []).push({
+      id: e.id, description: e.description, date: e.claim_date, status: e.status, done: e.advance_done === '是', at: String(e.submitted_at || e.created_at),
+      items: mine[id], amount: round2_(mine[id].reduce((s, x) => s + x.amount, 0)),
+    }));
+  });
+  Object.keys(out).forEach(id => out[id].sort((a, b) => a.at.localeCompare(b.at)));
   return out;
+}
+
+/** 一張暫支款的結清狀況：領到、已報銷、已繳回、還剩；done 是最近一次報銷說「報完了」，剩下的要繳回。 */
+function advanceInfo_(e, historyById) {
+  const history = historyById[e.id] || [], returns = jsonList_(e.returns), received = expensePaid_(e);
+  const settled = round2_(history.reduce((s, h) => s + h.amount, 0)), returned = round2_(returns.reduce((s, x) => s + Number(x.amount), 0));
+  return { received, settled, returned, left: round2_(received - settled - returned), history, returns, done: !!history.length && history[history.length - 1].done };
 }
 
 /** 核對沖銷哪一筆暫支款：要是同一位同仁、已經領到錢的，而且不能沖超過餘額。暫支日期以付款日為準。傳入的明細已經整理過。 */
 function resolveAdvance_(data, selfId, account) {
   const items = expenseItems_(data);
+  if (data.advance_done && ['是', '否'].indexOf(data.advance_done) === -1) throw new AppError(ERROR_CODES.VALIDATION, '「暫支款報完了嗎」只能是：是、否');
   if (!items || !items.some(it => it.advance_ref)) return data;
   const rows = repo_('expense_claims').findAll();
   const byId = indexBy_(rows, 'id');
-  const used = advanceSettled_(rows, selfId);
+  const history = advanceHistory_(rows, selfId), used = {};
   const out = items.map((it, i) => {
     if (!it.advance_ref) return it;
     const fail = msg => { throw new AppError(ERROR_CODES.VALIDATION, '第 ' + (i + 1) + ' 列' + msg); };
@@ -533,7 +605,7 @@ function resolveAdvance_(data, selfId, account) {
     if (who !== it.payer_account) fail('所選的暫支款不是這位同仁領的');
     const got = expensePaid_(adv);
     if (!expenseCounted_(adv.status) || !(got > 0)) fail('所選的暫支款「' + adv.description + '」還沒付款，領到後才能沖銷');
-    const left = round2_(got - (used[adv.id] || 0));
+    const left = round2_(advanceInfo_(adv, history).left - (used[adv.id] || 0));
     if (Number(it.amount) > left) fail('「' + adv.description + '」只剩 ' + left + ' 元可以沖銷；超過的部分請另加一列「同仁代墊」');
     used[adv.id] = round2_((used[adv.id] || 0) + Number(it.amount));
     const pays = jsonList_(adv.payments);
@@ -644,6 +716,9 @@ function expenseRoutes_() {
     'expense.payees': { roles: INTERNAL_ROLES_, handler: () => EXPENSE_PAYEES_ },
     'expense.options': { roles: INTERNAL_ROLES_, handler: () => ({ categories: EXPENSE_CATEGORIES, payMethods: EXPENSE_PAY_METHODS_, vouchers: EXPENSE_VOUCHERS_, payKinds: EXPENSE_PAY_KINDS_ }) },
     'expense.list': { roles: INTERNAL_ROLES_, prefetch: EXPENSE_LIST_TABLES_, resultCache: { tables: EXPENSE_LIST_TABLES_ }, handler: (p, ctx) => ExpenseService.list(requireString_(p, 'scope'), ctx) },
+    'expense.form': { roles: INTERNAL_ROLES_, handler: (p, ctx) => ExpenseService.form(requireString_(p, 'id'), ctx) },
+    'expense.returnAdvance': { roles: [ROLES.ACCOUNTANT, ROLES.ADMIN], handler: (p, ctx) => ExpenseService.returnAdvance(...idArgs(p), p, ctx) },
+    'expense.undoReturn': { roles: [ROLES.ACCOUNTANT, ROLES.ADMIN], handler: (p, ctx) => ExpenseService.undoReturn(...idArgs(p), ctx) },
     'expense.advances': { roles: INTERNAL_ROLES_, handler: (p, ctx) => ExpenseService.advances(ctx) },
     'expense.create': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
       ExpenseService.create(pickAllowed_(p.record || {}, EXPENSE_FIELDS_, '請款'), ctx) },

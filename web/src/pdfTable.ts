@@ -122,9 +122,12 @@ function toPdf(images: { bytes: Uint8Array; w: number; h: number }[]): Blob {
   return new Blob(parts, { type: "application/pdf" });
 }
 
-export async function downloadPdf(filename: string, doc: TableDoc): Promise<void> {
+export const downloadPdf = async (filename: string, doc: TableDoc): Promise<void> => savePages(filename, await draw(doc));
+
+/** 畫好的每一頁包成 PDF 下載。 */
+export async function savePages(filename: string, pages: HTMLCanvasElement[]): Promise<void> {
   const images = [];
-  for (const c of await draw(doc)) {
+  for (const c of pages) {
     const blob = await new Promise<Blob>((ok, no) => c.toBlob(b => (b ? ok(b) : no(new Error("這個瀏覽器無法產生 PDF，請改用列印"))), "image/jpeg", .92));
     images.push({ bytes: new Uint8Array(await blob.arrayBuffer()), w: c.width, h: c.height });
   }

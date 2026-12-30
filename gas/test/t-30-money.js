@@ -423,4 +423,43 @@ module.exports = (test, { assert }) => {
     const o2 = app.withScriptLock_(() => app.repo_('expense_claims').updateMany({ [old.id]: { items: mixed, payee_name: '富立音響' } }, 'amy'))[0];
     assert.strictEqual(go(go(o2, 'amy', 'update', { patch: { items: JSON.parse(mixed) } }), 'amy', 'submit').status, 'submitted');
   });
+
+  test('[暫支款] 分幾次報銷、繳回：餘額＝領到－各次報銷－繳回；報銷表只算這次之前的；繳回不能超過餘額、只有會計能登記；退回的不算', ({ call }) => {
+    const { project } = setup(call);
+    const row = (pay_method, item, amount, extra) => Object.assign({ date: '2026-12-01', item, quantity: 1, unit_price: amount, pay_method, project_id: project.id, voucher_type: '發票' }, extra);
+    const mk = (items, extra) => call('amy', 'expense.create', { record: Object.assign({ items, description: '出差' }, extra) });
+    const go = (e, who, action, extra) => call(who, 'expense.' + action, Object.assign({ id: e.id, expectedUpdatedAt: e.updated_at }, extra));
+    const wait = () => { const t = Date.now(); while (Date.now() - t < 3); };
+    const adv0 = go(go(go(mk([row('同仁暫支款', '高鐵', 6000), row('同仁暫支款', '住宿', 4000)]), 'amy', 'submit'), 'mgr', 'approve'), 'acc', 'pay');
+    const info = () => call('acc', 'expense.list', { scope: 'all' }).find(e => e.id === adv0.id);
+    const use = (item, amount) => row('暫借款', item, amount, { advance_ref: adv0.id });
+    const r1 = go(mk([use('高鐵', 5000)], { advance_done: '否' }), 'amy', 'submit'); wait();
+    const r2 = go(mk([use('住宿', 3000), row('公司刷卡', '餐費', 500)], { advance_done: '是' }), 'amy', 'submit');
+    let a = info().advance;
+    assert.strictEqual(JSON.stringify([a.received, a.settled, a.returned, a.left, a.done, a.history.map(h => h.amount)]), JSON.stringify([10000, 8000, 0, 2000, true, [5000, 3000]]));
+    assert.strictEqual(call('acc', 'expense.list', { scope: 'advance' }).length, 1);
+    assert.throws(() => call('amy', 'expense.list', { scope: 'advance' }), e => e.code === 'FORBIDDEN_ERROR');
+    // 報銷表：第一次看不到第二次，第二次帶出第一次
+    const before = id => call('amy', 'expense.form', { id }).advances[0].before.map(h => h.amount);
+    assert.strictEqual(JSON.stringify([before(r1.id), before(r2.id)]), JSON.stringify([[], [5000]]));
+    assert.throws(() => call('hazel', 'expense.form', { id: r1.id }), /找不到/);
+    assert.throws(() => call('amy', 'expense.form', { id: mk([use('高鐵', 1)]).id }), /送出後/);
+    // 繳回
+    assert.throws(() => go(info(), 'amy', 'returnAdvance', { amount: 1 }), e => e.code === 'FORBIDDEN_ERROR');
+    assert.throws(() => go(info(), 'acc', 'returnAdvance', { amount: 2001 }), /超過還沒報銷的餘額 2000/);
+    assert.throws(() => go(r1, 'acc', 'returnAdvance', { amount: 1 }), /只有同仁暫支款/);
+    go(info(), 'acc', 'returnAdvance', { amount: 500, date: '2026-12-10', note: '現金' });
+    go(info(), 'acc', 'returnAdvance', { amount: 1500 });
+    assert.strictEqual(info().advance.left, 0);
+    assert.strictEqual(call('acc', 'expense.list', { scope: 'advance' }).length, 0, '結清了就不列');
+    assert.throws(() => mk([use('高鐵', 1)]), /只剩 0 元/);
+    go(info(), 'acc', 'undoReturn');
+    assert.strictEqual(info().advance.left, 1500);
+    assert.throws(() => go(info(), 'acc', 'undoPay'), /不能撤銷付款/);
+    // 退回的那次不算，餘額加回來
+    go(r2, 'mgr', 'reject', { note: '單據不清' });
+    a = info().advance;
+    assert.strictEqual(JSON.stringify([a.left, a.done, a.history.length]), JSON.stringify([4500, false, 1]));
+    assert.throws(() => mk([use('高鐵', 1)], { advance_done: '也許' }), /只能是/);
+  });
 };

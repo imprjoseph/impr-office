@@ -137,6 +137,8 @@ const TABLES = {
   expense_claims: { prefix: 'exp', cache: false, columns: cols_(
     'claimant_account!, project_id, budget_line_id, dept, category!, description!, amount:num!, ' +
     'receipt_date:date, receipt_no, receipt_url, payee, supplier_id, status!, submitted_at:dt, trip, ' +
+    // advance_done（報銷）：這筆暫支款報完了沒；returns（暫支款）：沒花完繳回的紀錄 JSON
+    'advance_done, returns, ' +
     'approver_account, approved_at:dt, review_note, paid_by, paid_at:dt, pay_note, ' +
     // 付款對象名稱（清單沒有的廠商申請時直接填，會自動加進供應商）與匯款資料；公司卡支付時不用填
     'payee_name, payee_bank, ' +
