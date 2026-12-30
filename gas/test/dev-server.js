@@ -57,6 +57,11 @@ call('amy', 'expense.submit', { id: e1.id, expectedUpdatedAt: e1.updated_at });
     { project_id: a.id, item: '舞台搭建', quantity: 1, unit_price: 100000, amount: 30000, note: '簽約訂金', pay_method: '付給廠商', voucher_type: '發票', voucher_no: 'EF11112222', prepay: {} }] } });
   const s4 = call('amy', 'expense.submit', { id: e4.id, expectedUpdatedAt: e4.updated_at });
   call('mgr', 'expense.approve', { id: s4.id, expectedUpdatedAt: s4.updated_at }); }
+{ // 同仁暫支款：已領到，等報銷沖銷
+  const x = call('amy', 'expense.create', { record: { description: '高雄場勘暫支', items: [['高鐵', '來回 2 人', 6000], ['住宿', '1 間 1 晚', 3000], ['員工餐費', '', 1500], ['雜支', '影印', 500]].map(([item, note, unit_price]) =>
+    ({ date: day(-5), project_id: a.id, item, note, quantity: 1, unit_price, pay_method: '同仁暫支款' })) } });
+  const y = call('amy', 'expense.submit', { id: x.id, expectedUpdatedAt: x.updated_at }), z = call('mgr', 'expense.approve', { id: y.id, expectedUpdatedAt: y.updated_at });
+  call('acc', 'expense.pay', { id: z.id, expectedUpdatedAt: z.updated_at, paid_date: day(-6) }); }
 call('hazel', 'tender.create', { record: { title: '2027 防詐宣導整合行銷', agency: '電信協會', budget_amount: 2400000, deadline_date: day(9), opening_date: day(12) } });
 call('hazel', 'dispatch.assign', { record: { account: 'pt1', project_id: b.id, start_date: day(0), end_date: day(21), role: '報到台', hourly_wage: 200 } });
 const item = call('hazel', 'inventory.create', { record: { name: '無線麥克風', category: '錄音與音響設備', battery: '有', quantity: 8, unit: '支', location: '倉庫 A', manager_account: 'hazel' } });

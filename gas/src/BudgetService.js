@@ -98,7 +98,7 @@ const BudgetService = {
   forProject(projectId) {
     const project = repo_('projects').findById(projectId) || {};
     const lines = sortBy_(repo_('budget_lines').findWhere(l => l.project_id === projectId), 'created_at');
-    const allExpenses = allExpenseShares_(e => e.project_id === projectId);
+    const allExpenses = allExpenseShares_(e => e.project_id === projectId && !e.advance);
     const claimedByLine = {};
     allExpenses.filter(e => CLAIMED_EXPENSE_STATUSES_.indexOf(e.status) !== -1 && e.budget_line_id).forEach(e => {
       claimedByLine[e.budget_line_id] = (claimedByLine[e.budget_line_id] || 0) + (Number(e.amount) || 0);
@@ -342,7 +342,7 @@ function assertCanEditBudget_(projectId, ctx) {
 /** 計入專案成本的費用：已核准或已付款。草稿、送審中、退回都還不算。 */
 function countedExpenses_(projectId) {
   // 以分攤份計：一筆請款分攤給多個專案時，每個專案只算它分到的金額
-  return allExpenseShares_(e => e.project_id === projectId &&
+  return allExpenseShares_(e => e.project_id === projectId && !e.advance &&
     (e.status === EXPENSE_STATUS.APPROVED || e.status === EXPENSE_STATUS.PAID));
 }
 

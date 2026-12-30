@@ -1,7 +1,11 @@
 /**
  * 費用請款與報帳：申請人 → 直屬主管核准 → 會計付款。
  * 直屬主管以人員資料的 manager_account 為準（從帳號中心同步）；沒有主管的人由 admin 核准。
+ * 分兩種單，不能混在同一張（看明細的支付方式判斷，不另存欄位）：
+ *   請款＝請公司付錢出去：付給廠商，或同仁暫支款（先拿錢再去辦事）。
+ *   報銷＝錢已經花了：同仁代墊、公司刷卡、暫借款（沖銷之前拿的暫支款）。
  * 已核准或已付款、而且掛了專案的費用，會計入專案實際成本並重算毛利。
+ * 暫支款還沒花掉，不計成本；等報銷沖銷時才計，同一筆錢才不會算兩次。
  */
 
 const EXPENSE_STATUS = {
@@ -9,14 +13,16 @@ const EXPENSE_STATUS = {
 };
 const EXPENSE_LABELS_ = { draft: '草稿', submitted: '待主管核准', approved: '待付款', paid: '已付款', rejected: '已退回' };
 const EXPENSE_FIELDS_ = ['project_id', 'budget_line_id', 'dept', 'category', 'description', 'amount', 'receipt_date',
-  'receipt_no', 'receipt_url', 'payee', 'supplier_id', 'payee_name', 'payee_bank', 'items', 'claim_date', 'pay_plan', 'parent_id'];
+  'receipt_no', 'receipt_url', 'payee', 'supplier_id', 'payee_name', 'payee_bank', 'items', 'claim_date', 'pay_plan', 'parent_id', 'trip'];
+const TRIP_TASKS_ = ['執行', '督導', '場勘', '進撤場', '其他'];
 const EXPENSE_PAY_KINDS_ = ['預付款', '分次款', '尾款'];
 // 舊版（單筆）付款方式：代墊（付給申請人）、付給廠商、公司卡支付。舊資料照常讀得到。
 const EXPENSE_PAYEES_ = ['代墊（付給我）', '付給廠商', '公司卡支付'];
 // 明細列的支付方式：同仁代墊、暫借款都要指定是哪位同仁；付給廠商用表頭的廠商與匯款資料。
-const EXPENSE_PAY_METHODS_ = ['同仁代墊', '公司刷卡', '暫借款', '付給廠商'];
+const EXPENSE_ADVANCE_ = '同仁暫支款';
+const EXPENSE_PAY_METHODS_ = ['同仁代墊', '公司刷卡', '暫借款', '付給廠商', EXPENSE_ADVANCE_];
 const EXPENSE_PAY_LEGACY_ = { '代墊（付給我）': '同仁代墊', '公司卡支付': '公司刷卡', '付給供應商': '付給廠商' };
-const EXPENSE_PERSON_METHODS_ = ['同仁代墊', '暫借款'];
+const EXPENSE_PERSON_METHODS_ = ['同仁代墊', '暫借款', EXPENSE_ADVANCE_];
 const EXPENSE_VOUCHERS_ = ['發票', '收據', '其他憑證', '無憑證'];
 const EXPENSE_CATEGORIES = ['交通', '餐費', '住宿', '印刷輸出', '設備租借', '採購', '郵電', '供應商款項', '講師費', '雜支'];
 
@@ -28,7 +34,8 @@ const expenseCounted_ = status => status === EXPENSE_STATUS.APPROVED || status =
 const ExpenseService = {
   create(data, ctx) {
     return withScriptLock_(() => {
-      const record = normalizePayPlan_(normalizeExpense_(resolvePrepay_(data, null, ctx.account), ctx.account));
+      const record = normalizePayPlan_(resolveAdvance_(normalizeExpense_(resolvePrepay_(data, null, ctx.account), ctx.account), null, ctx.account));
+      assertOneGroup_(record);
       assertExpense_(record);
       if (record.parent_id) record.parent_id = expenseParent_(record.parent_id, null, ctx.account);
       return repo_('expense_claims').insert(Object.assign({ receipt_date: todayIso_(), claim_date: todayIso_() }, record,
@@ -47,7 +54,9 @@ const ExpenseService = {
         throw new AppError(ERROR_CODES.VALIDATION, '已送出的請款不能修改，請主管退回後再改');
       }
       if (patch.items) patch = resolvePrepay_(patch, id, e.claimant_account);
-      const merged = normalizePayPlan_(normalizeExpense_(Object.assign({}, e, patch), e.claimant_account));
+      let merged = normalizePayPlan_(normalizeExpense_(Object.assign({}, e, patch), e.claimant_account));
+      if (patch.items) merged = resolveAdvance_(merged, id, e.claimant_account);
+      if (expenseGroupsOf_(e).length < 2) assertOneGroup_(merged); // 分開之前就混在一起的舊單，照樣能改完送出
       assertExpense_(merged);
       if ('pay_plan' in patch) patch = Object.assign({}, patch, { pay_plan: merged.pay_plan });
       if (patch.parent_id) patch = Object.assign({}, patch, { parent_id: expenseParent_(patch.parent_id, id, ctx.account) });
@@ -74,13 +83,14 @@ const ExpenseService = {
       if (e.claimant_account !== ctx.account) throw new AppError(ERROR_CODES.FORBIDDEN, '只有申請人可以送出');
       requireFrom_(e, [EXPENSE_STATUS.DRAFT, EXPENSE_STATUS.REJECTED]);
       resolvePrepay_(e, e.id, e.claimant_account); // 存草稿後可能又有別筆請了同一筆預付的後續款，送出前再對一次
+      resolveAdvance_(e, e.id, e.claimant_account);
       const items = expenseItems_(e);
       if (items) items.forEach((it, i) => {
         if (EXPENSE_PERSON_METHODS_.indexOf(it.pay_method) !== -1 && !it.payer_account) {
           throw new AppError(ERROR_CODES.VALIDATION, '第 ' + (i + 1) + ' 列「' + it.pay_method + '」請選是哪位同仁');
         }
         if (!it.date && !e.receipt_date) throw new AppError(ERROR_CODES.VALIDATION, '第 ' + (i + 1) + ' 列請填費用日期');
-        if (!it.voucher_type) throw new AppError(ERROR_CODES.VALIDATION, '第 ' + (i + 1) + ' 列請選憑證（發票、收據…）');
+        if (!it.voucher_type && it.pay_method !== EXPENSE_ADVANCE_) throw new AppError(ERROR_CODES.VALIDATION, '第 ' + (i + 1) + ' 列請選憑證（發票、收據…）');
         if (it.pay_method === '暫借款' && !it.advance_date) throw new AppError(ERROR_CODES.VALIDATION, '第 ' + (i + 1) + ' 列「暫借款」請填暫支日期');
       });
       if (!items && !e.receipt_date) throw new AppError(ERROR_CODES.VALIDATION, '請填費用日期');
@@ -150,6 +160,7 @@ const ExpenseService = {
     let removed = null;
     return this.transition_(id, expected, ctx, e => {
       requireFrom_(e, [EXPENSE_STATUS.APPROVED, EXPENSE_STATUS.PAID]);
+      if (isAdvance_(e) && advanceSettled_(repo_('expense_claims').findAll())[e.id]) throw new AppError(ERROR_CODES.VALIDATION, '這筆暫支款已經有報銷沖銷，不能撤銷付款');
       const payments = jsonList_(e.payments);
       if (!payments.length) throw new AppError(ERROR_CODES.VALIDATION, '這筆請款沒有付款紀錄可以撤銷');
       removed = payments.pop();
@@ -258,9 +269,11 @@ const ExpenseService = {
     const over = overBudgetByClaim_(rows, allLines);
     const projects = indexBy_(repo_('projects').findAll(), 'id');
     const groups = expenseGroups_(rows);
+    const settled = advanceSettled_(rows);
     return sortBy_(out, 'created_at').reverse().map(e => {
       const extra = {};
       if (groups[e.parent_id || e.id]) extra.group = groups[e.parent_id || e.id];
+      if (isAdvance_(e)) extra.advance = { settled: settled[e.id] || 0, left: round2_(expensePaid_(e) - (settled[e.id] || 0)) };
       if (!expenseItems_(e) && e.budget_line_id && lines[e.budget_line_id]) extra.budget_line_label = lines[e.budget_line_id].category + '／' + lines[e.budget_line_id].item;
       if (over[e.id]) {
         const o = over[e.id];
@@ -341,6 +354,7 @@ const round2_ = n => Math.round(Number(n) * 100) / 100;
  * - 表頭 amount = 明細加總；只有一個專案時 project_id 就是它，多個專案時空白（成本以分攤計）。
  */
 function normalizeExpense_(data, claimant) {
+  if (data.trip !== undefined) data = Object.assign({}, data, { trip: normalizeTrip_(data.trip) });
   if (data.items === undefined || data.items === null || data.items === '') return data;
   const raw = Array.isArray(data.items) ? data.items : expenseItems_(data);
   if (!raw) throw new AppError(ERROR_CODES.VALIDATION, '請款明細格式錯誤');
@@ -353,6 +367,8 @@ function normalizeExpense_(data, claimant) {
     if (!(quantity > 0)) throw new AppError(ERROR_CODES.VALIDATION, label + '數量必須大於 0');
     let amount = unitPrice !== null ? Math.round(quantity * unitPrice) : num(r.prepay ? r.prepay.total : r.amount);
     if (!(amount > 0)) throw new AppError(ERROR_CODES.VALIDATION, label + '總額必須大於 0');
+    const advance = r.pay_method === EXPENSE_ADVANCE_;
+    if (advance && r.prepay) throw new AppError(ERROR_CODES.VALIDATION, label + '暫支款不能再選「有預付」');
     const prepay = r.prepay ? normalizePrepay_(r, amount, label) : null;
     if (prepay) amount = Math.round(num(r.amount)); // 有預付：這列請的是「本次支付」，不是總額
     if (!String(r.item || '').trim()) throw new AppError(ERROR_CODES.VALIDATION, label + '請填項目');
@@ -369,6 +385,7 @@ function normalizeExpense_(data, claimant) {
     let alloc = (Array.isArray(r.alloc) ? r.alloc : []).filter(a => a && (a.project_id || num(a.amount)));
     if (!alloc.length) alloc = r.project_id ? [{ project_id: r.project_id, budget_line_id: r.budget_line_id || null, amount }] : [];
     alloc = alloc.map(a => ({ project_id: a.project_id || null, budget_line_id: a.budget_line_id || null, amount: round2_(num(a.amount) || 0) }));
+    if (advance) alloc = alloc.map(a => Object.assign(a, { budget_line_id: null })); // 還沒花掉，沖銷時才對科目
     if (alloc.length) {
       if (alloc.some(a => !a.project_id)) throw new AppError(ERROR_CODES.VALIDATION, label + '分攤請選專案');
       if (alloc.some(a => !(a.amount > 0))) throw new AppError(ERROR_CODES.VALIDATION, label + '分攤金額必須大於 0');
@@ -383,7 +400,8 @@ function normalizeExpense_(data, claimant) {
       date, item: String(r.item).trim(), quantity, unit_price: unitPrice, unit: r.unit || null, amount,
       note: r.note ? String(r.note).trim() : null,
       pay_method: payMethod, payer_account: person ? (r.payer_account || claimant || null) : null, advance_date: advanceDate,
-      voucher_type: r.voucher_type || null, voucher_no: r.voucher_no ? String(r.voucher_no).trim() : null,
+      ...(payMethod === '暫借款' && r.advance_ref ? { advance_ref: String(r.advance_ref) } : {}),
+      voucher_type: advance ? null : r.voucher_type || null, voucher_no: !advance && r.voucher_no ? String(r.voucher_no).trim() : null,
       project_id: alloc.length === 1 ? alloc[0].project_id : null, alloc, ...(prepay ? { prepay } : {}),
     };
   });
@@ -445,6 +463,7 @@ function resolvePrepay_(data, selfId, account) {
       const e = byId[claimId];
       const line = e && e.id !== selfId && e.claimant_account === account ? linesOf(e)[Number(index)] : null;
       if (!line) fail('找不到所選的預付款（只能選自己的請款）');
+      if (line.pay_method === EXPENSE_ADVANCE_) fail('「' + e.description + '」是同仁暫支款，請用報銷沖銷');
       if (!expenseCounted_(e.status)) fail('所選的預付款「' + e.description + '」還沒核准，核准後才能選');
       if (expensePaid_(e) < Number(e.amount) && (expensePaid_(e) > 0 || jsonList_(e.pay_plan).length)) {
         fail('所選的「' + e.description + '」已經請了全額、正在分次付款，剩下的由會計直接付，不用再請');
@@ -465,9 +484,76 @@ function resolvePrepay_(data, selfId, account) {
   return Object.assign({}, data, { items: out });
 }
 
+/** 這張單有哪幾種：廠商、暫支、報銷。正常只有一種；分開之前的舊單可能混在一起。 */
+function expenseGroupsOf_(e) {
+  const methods = (expenseItems_(e) || [{ pay_method: isVendorPayee_(e.payee) ? '付給廠商' : '同仁代墊' }]).map(it => it.pay_method);
+  return methods.map(m => (m === '付給廠商' ? '廠商' : m === EXPENSE_ADVANCE_ ? '暫支' : '報銷')).filter((g, i, all) => all.indexOf(g) === i);
+}
+const isAdvance_ = e => expenseGroupsOf_(e).indexOf('暫支') !== -1;
+/** 列在「報銷」頁的；其餘（含混在一起的舊單）列在「請款」頁。 */
+const isReimburse_ = e => { const g = expenseGroupsOf_(e); return g.length === 1 && g[0] === '報銷'; };
+
+function assertOneGroup_(e) {
+  if (expenseGroupsOf_(e).length > 1) throw new AppError(ERROR_CODES.VALIDATION, '付給廠商、同仁暫支款、報銷（代墊、刷卡、沖銷暫支）請分開填，不能放在同一張');
+  if (isAdvance_(e) && expenseItems_(e).some((it, i, all) => it.payer_account !== all[0].payer_account)) {
+    throw new AppError(ERROR_CODES.VALIDATION, '一張暫支款只能是一位同仁，請分開申請');
+  }
+}
+
+/** 每張暫支款已經沖銷多少：{ 暫支款 id: 金額 }。草稿和退回的不算。 */
+function advanceSettled_(rows, exceptId) {
+  const out = {};
+  rows.filter(e => e.id !== exceptId && (expenseCounted_(e.status) || e.status === EXPENSE_STATUS.SUBMITTED)).forEach(e =>
+    (expenseItems_(e) || []).forEach(it => { if (it.advance_ref) out[it.advance_ref] = round2_((out[it.advance_ref] || 0) + Number(it.amount)); }));
+  return out;
+}
+
+/** 核對沖銷哪一筆暫支款：要是同一位同仁、已經領到錢的，而且不能沖超過餘額。暫支日期以付款日為準。傳入的明細已經整理過。 */
+function resolveAdvance_(data, selfId, account) {
+  const items = expenseItems_(data);
+  if (!items || !items.some(it => it.advance_ref)) return data;
+  const rows = repo_('expense_claims').findAll();
+  const byId = indexBy_(rows, 'id');
+  const used = advanceSettled_(rows, selfId);
+  const out = items.map((it, i) => {
+    if (!it.advance_ref) return it;
+    const fail = msg => { throw new AppError(ERROR_CODES.VALIDATION, '第 ' + (i + 1) + ' 列' + msg); };
+    const adv = byId[it.advance_ref];
+    const who = adv && isAdvance_(adv) ? expenseItems_(adv)[0].payer_account : null;
+    if (!who || (adv.claimant_account !== account && who !== account)) fail('找不到所選的暫支款');
+    if (who !== it.payer_account) fail('所選的暫支款不是這位同仁領的');
+    const got = expensePaid_(adv);
+    if (!expenseCounted_(adv.status) || !(got > 0)) fail('所選的暫支款「' + adv.description + '」還沒付款，領到後才能沖銷');
+    const left = round2_(got - (used[adv.id] || 0));
+    if (Number(it.amount) > left) fail('「' + adv.description + '」只剩 ' + left + ' 元可以沖銷；超過的部分請另加一列「同仁代墊」');
+    used[adv.id] = round2_((used[adv.id] || 0) + Number(it.amount));
+    const pays = jsonList_(adv.payments);
+    return Object.assign({}, it, { advance_date: String((pays[0] && pays[0].paid_date) || adv.paid_at || adv.claim_date || '').slice(0, 10) || null });
+  });
+  return Object.assign({}, data, { items: JSON.stringify(out) });
+}
+
+/** 出差資料（報銷表的表頭）：{ place, groups: [{ people, tasks, start, end }] }。不是出差就空白。 */
+function normalizeTrip_(v) {
+  if (!v) return null;
+  let t = v;
+  if (typeof v === 'string') { try { t = JSON.parse(v); } catch (err) { throw new AppError(ERROR_CODES.VALIDATION, '出差資料格式錯誤'); } }
+  const day = x => {
+    const d = x ? String(x).slice(0, 10) : null;
+    if (d && !/^\d{4}-\d{2}-\d{2}$/.test(d)) throw new AppError(ERROR_CODES.VALIDATION, '出差日期格式錯誤');
+    return d;
+  };
+  const groups = (Array.isArray(t.groups) ? t.groups : []).slice(0, 10).map(g => {
+    const start = day(g.start), end = day(g.end);
+    if (start && end && end < start) throw new AppError(ERROR_CODES.VALIDATION, '出差結束日不能早於開始日');
+    return { people: String(g.people || '').trim().slice(0, 300), tasks: TRIP_TASKS_.filter(x => (g.tasks || []).indexOf(x) !== -1), start, end };
+  }).filter(g => g.people || g.tasks.length || g.start || g.end);
+  return JSON.stringify({ place: String(t.place || '').trim().slice(0, 200), groups });
+}
+
 function pickDerived_(e) {
   return { items: e.items, amount: e.amount, project_id: e.project_id, budget_line_id: e.budget_line_id, category: e.category,
-    description: e.description, payee: e.payee, receipt_no: e.receipt_no, receipt_date: e.receipt_date };
+    description: e.description, ...(e.trip !== undefined ? { trip: e.trip } : {}), payee: e.payee, receipt_no: e.receipt_no, receipt_date: e.receipt_date };
 }
 
 /**
@@ -481,7 +567,7 @@ function expenseShares_(e) {
   items.forEach((it, i) => (it.alloc || []).forEach((a, j) => {
     out.push(Object.assign({}, e, {
       id: e.id + '#' + i + '.' + j, claim_id: e.id, project_id: a.project_id, budget_line_id: a.budget_line_id || null,
-      amount: a.amount, category: it.item, share_of: it.amount, shared: (it.alloc || []).length > 1,
+      amount: a.amount, advance: it.pay_method === EXPENSE_ADVANCE_, category: it.item, share_of: it.amount, shared: (it.alloc || []).length > 1,
       description: e.description + (items.length > 1 || it.item !== e.description ? '：' + it.item + (it.note ? '（' + it.note + '）' : '') : ''),
     }));
   }));

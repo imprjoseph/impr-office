@@ -1,4 +1,5 @@
 import { Badge, Empty, Loading, Page, money, pct, shortDate, useLoad, useLookups } from "../ui";
+import { hrefOf, kindOfClaim } from "../expenseKind";
 
 export default function Dashboard() {
   const { me, nameOf } = useLookups();
@@ -12,8 +13,8 @@ export default function Dashboard() {
             <a className="stat" href="#/projects"><b className="red">{data.lights.red}</b><span>紅燈專案</span></a>
             <a className="stat" href="#/projects"><b className="yellow">{data.lights.yellow}</b><span>黃燈專案</span></a>
             <a className="stat" href="#/projects"><b>{data.myTasks.length}</b><span>我的未完成工作</span></a>
-            {data.approvals && <a className="stat" href="#/expenses"><b>{data.approvals.expenses + data.approvals.leaves + data.approvals.overtime + data.approvals.corrections + data.approvals.trips}</b><span>待我審核</span></a>}
-            {data.finance && data.finance.toPay !== null && <a className="stat" href="#/expenses"><b>{data.finance.toPay}</b><span>待付款</span></a>}
+            {data.approvals && <a className="stat" href={data.approvals.reimburse > 0 && data.approvals.reimburse === data.approvals.expenses ? "#/reimburse" : data.approvals.expenses > 0 ? "#/expenses" : "#/attendance"}><b>{data.approvals.expenses + data.approvals.leaves + data.approvals.overtime + data.approvals.corrections + data.approvals.trips}</b><span>待我審核</span></a>}
+            {data.finance && data.finance.toPay !== null && <a className="stat" href={data.finance.toPayReimburse > 0 && data.finance.toPayReimburse === data.finance.toPay ? "#/reimburse" : "#/expenses"}><b>{data.finance.toPay}</b><span>待付款</span></a>}
           </div>
           <div className="grid2">
             <section className="card">
@@ -95,9 +96,9 @@ export default function Dashboard() {
             )}
             {(data.myExpenses.length > 0 || data.myLoans.length > 0) && (
               <section className="card">
-                <h2>我的請款與借用</h2>
+                <h2>我的請款、報銷與借用</h2>
                 <ul className="list">
-                  {data.myExpenses.map((e: any) => <li key={e.id}><a href="#/expenses"><b>{e.description}</b><span className="meta">{money(e.amount)} 元・<Badge text={EXPENSE_LABEL[e.status] || e.status} /></span></a></li>)}
+                  {data.myExpenses.map((e: any) => <li key={e.id}><a href={hrefOf(kindOfClaim(e))}><b>{e.description}</b><span className="meta">{money(e.amount)} 元・<Badge text={EXPENSE_LABEL[e.status] || e.status} /></span></a></li>)}
                   {data.myLoans.map((l: any) => <li key={l.id}><a href="#/resources"><b>借用：{l.item_name} × {l.quantity}</b><span className={"meta" + (l.overdue ? " red" : "")}>{l.due_date ? "歸還日 " + shortDate(l.due_date) : "未定歸還日"}{l.overdue ? "・已逾期" : ""}</span></a></li>)}
                 </ul>
               </section>

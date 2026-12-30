@@ -32,15 +32,17 @@ const DashboardService = {
     };
     if (isApprover) {
       const att = AttendanceService.pending(ctx);
+      const claims = ExpenseService.list('approve', ctx);
       out.approvals = {
-        expenses: ExpenseService.list('approve', ctx).length,
+        expenses: claims.length, reimburse: claims.filter(isReimburse_).length,
         leaves: att.leaves.length, overtime: att.overtime.length, corrections: att.corrections.length, trips: att.trips.length,
       };
     }
     if (canSeeFinance_(ctx)) {
+      const toPay = hasRole_(ctx, [ROLES.ADMIN, ROLES.ACCOUNTANT]) ? ExpenseService.list('pay', ctx) : null;
       out.finance = {
         marginAlerts: open.filter(p => p.margin_alert).map(p => ({ id: p.id, code: p.code, name: p.name, margin_rate: p.margin_rate })),
-        toPay: hasRole_(ctx, [ROLES.ADMIN, ROLES.ACCOUNTANT]) ? ExpenseService.list('pay', ctx).length : null,
+        toPay: toPay && toPay.length, toPayReimburse: toPay && toPay.filter(isReimburse_).length,
       };
     }
     return out;

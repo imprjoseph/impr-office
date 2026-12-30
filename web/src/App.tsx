@@ -3,7 +3,7 @@
  * 用 hash 路由是因為 GitHub Pages 沒有伺服器端改寫，重新整理子頁面才不會 404。
  */
 import { lazy, Suspense, useEffect, useRef, useState, useTransition } from "react";
-import { BarChart3, Briefcase, Calculator, Building2, CalendarClock, ClipboardList, Download, FileText, Gavel, Home, KeyRound, Landmark, Newspaper, UserRoundSearch, LogOut, Menu, Package,
+import { Banknote, BarChart3, Briefcase, Calculator, Building2, CalendarClock, ClipboardList, Download, FileText, Gavel, Home, KeyRound, Landmark, Newspaper, UserRoundSearch, LogOut, Menu, Package,
   Receipt, Settings, Sparkles, Truck, Users, UserRoundCog, X, MessagesSquare } from "lucide-react";
 import { call, hasValidToken, LOGIN_EVENT, logout, Me, setLocalAuth } from "./api";
 import { Login, PasswordModal } from "./pages/Login";
@@ -28,6 +28,7 @@ const CODE: Record<string, () => Promise<any>> = {
   "part-timers": () => import("./pages/PartTimers"),
   people: () => import("./pages/People"),
   expenses: () => import("./pages/Expenses"),
+  reimburse: () => import("./pages/Expenses"),
   attendance: () => import("./pages/Attendance"),
   timesheet: () => import("./pages/Timesheet"),
   resources: () => import("./pages/Resources"),
@@ -100,7 +101,8 @@ const NAV: { group: string; items: NavItem[] }[] = [
     { path: "ai", label: "AI 文件與設計", icon: Sparkles, roles: INTERNAL },
   ] },
   { group: "費用", items: [
-    { path: "expenses", label: "請款與報帳", icon: Receipt, roles: INTERNAL },
+    { path: "expenses", label: "請款", icon: Banknote, roles: INTERNAL },
+    { path: "reimburse", label: "報銷", icon: Receipt, roles: INTERNAL },
     { path: "price-refs", label: "報價參考", icon: Calculator, roles: INTERNAL },
     { path: "reports", label: "毛利報表", icon: BarChart3, roles: ["admin", "manager", "accountant"] },
   ] },
@@ -168,7 +170,8 @@ function Shell() {
       case "price-refs": return <PriceRefs />;
       case "part-timers": return <PartTimers />;
       case "ai": return <Ai />;
-      case "expenses": return <Expenses />;
+      case "expenses": return <Expenses key="pay" kind="pay" />;
+      case "reimburse": return <Expenses key="reimb" kind="reimb" />;
       case "reports": return <Reports />;
       case "attendance": return <Attendance />;
       case "dispatch": return <Dispatch />;

@@ -374,4 +374,48 @@ module.exports = (test, { assert }) => {
     const none = mk([row(undefined)], { receipt_date: null });
     assert.throws(() => call('amy', 'expense.submit', { id: none.id, expectedUpdatedAt: none.updated_at }), /第 1 列請填費用日期/);
   });
+
+  test('[請款與報銷] 不能混在一張；暫支款不計成本，報銷沖銷時才計一次；沖銷要已領到、同一人、不超過餘額；沖過的不能撤銷付款', ({ app, call }) => {
+    const { project, line } = setup(call);
+    const row = (pay_method, amount, extra) => Object.assign({ date: '2026-12-01', item: '交通', quantity: 1, unit_price: amount, pay_method, project_id: project.id }, extra);
+    const mk = (items, extra) => call('amy', 'expense.create', { record: Object.assign({ items, description: '出差' }, extra) });
+    const go = (e, who, action, extra) => call(who, 'expense.' + action, Object.assign({ id: e.id, expectedUpdatedAt: e.updated_at }, extra));
+    const cost = () => call('hazel', 'project.get', { id: project.id }).project.cost_actual_total || 0;
+    assert.throws(() => mk([row('付給廠商', 100), row('同仁代墊', 100)], { payee_name: 'X' }), /請分開填/);
+    assert.throws(() => mk([row('同仁暫支款', 100), row('公司刷卡', 100)]), /請分開填/);
+    assert.throws(() => mk([row('同仁暫支款', 100), row('同仁暫支款', 100, { payer_account: 'hazel' })]), /只能是一位同仁/);
+    assert.throws(() => mk([row('同仁暫支款', 100, { prepay: {}, amount: 50 })]), /有預付/);
+    // 暫支款：不用憑證就能送出；付款後不計入專案成本
+    let adv = mk([row('同仁暫支款', 10000, { budget_line_id: line.id, voucher_type: '發票' })]);
+    assert.strictEqual(JSON.stringify([JSON.parse(adv.items)[0].voucher_type, JSON.parse(adv.items)[0].payer_account, JSON.parse(adv.items)[0].alloc[0].budget_line_id]), JSON.stringify([null, 'amy', null]));
+    const settle = (amount, extra) => row('暫借款', amount, Object.assign({ voucher_type: '發票', advance_ref: adv.id }, extra));
+    adv = go(go(adv, 'amy', 'submit'), 'mgr', 'approve');
+    assert.throws(() => mk([settle(100)]), /還沒付款/);
+    adv = go(adv, 'acc', 'pay', { paid_date: '2026-12-02' });
+    assert.strictEqual(cost(), 0);
+    const b0 = call('hazel', 'budget.get', { project_id: project.id });
+    assert.strictEqual(b0.expenses.length + b0.pendingExpenses.length, 0);
+    // 沖銷
+    assert.throws(() => mk([settle(100, { payer_account: 'hazel' })]), /不是這位同仁/);
+    assert.throws(() => mk([settle(6000), settle(5000)]), /只剩 4000 元/);
+    let r = mk([settle(6000), row('同仁代墊', 500, { voucher_type: '收據' })], { trip: { place: '高雄', groups: [{ people: 'Amy', tasks: ['執行', '亂填'], start: '2026-12-01', end: '2026-12-02' }, {}] } });
+    assert.strictEqual(JSON.parse(r.items)[0].advance_date, '2026-12-02');
+    assert.strictEqual(r.trip, JSON.stringify({ place: '高雄', groups: [{ people: 'Amy', tasks: ['執行'], start: '2026-12-01', end: '2026-12-02' }] }));
+    const left = () => call('amy', 'expense.list', { scope: 'mine' }).find(e => e.id === adv.id).advance;
+    assert.strictEqual(left().left, 10000, '草稿不算');
+    r = go(r, 'amy', 'submit');
+    assert.strictEqual(left().left, 4000);
+    assert.throws(() => mk([settle(4001)]), /只剩 4000 元/);
+    const dash = call('mgr', 'dashboard.me', {}).approvals;
+    assert.strictEqual(JSON.stringify([dash.expenses, dash.reimburse]), JSON.stringify([1, 1]));
+    r = go(r, 'mgr', 'approve');
+    assert.strictEqual(cost(), 6500, '同一筆錢只算一次');
+    assert.throws(() => go(adv, 'acc', 'undoPay'), /已經有報銷沖銷/);
+    assert.throws(() => mk([row('同仁代墊', 1)], { trip: { groups: [{ start: '2026-12-03', end: '2026-12-01' }] } }), /結束日不能早於/);
+    // 分開之前就混在一起的舊單：還能改完送出
+    const old = mk([row('同仁代墊', 100, { voucher_type: '收據' })]);
+    const mixed = JSON.stringify([row('同仁代墊', 100, { voucher_type: '收據' }), row('付給廠商', 200, { voucher_type: '發票' })]);
+    const o2 = app.withScriptLock_(() => app.repo_('expense_claims').updateMany({ [old.id]: { items: mixed, payee_name: '富立音響' } }, 'amy'))[0];
+    assert.strictEqual(go(go(o2, 'amy', 'update', { patch: { items: JSON.parse(mixed) } }), 'amy', 'submit').status, 'submitted');
+  });
 };

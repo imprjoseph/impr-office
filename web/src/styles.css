@@ -221,7 +221,7 @@ tr.pending td { opacity: .55; }
 .exp-edit .w-num { width: 60px; min-width: 60px; }
 .exp-edit .w-price { width: 92px; min-width: 92px; }
 .exp-edit .w-note { min-width: 130px; }
-.exp-edit .w-pay { min-width: 110px; }
+.exp-edit .w-pay { min-width: 128px; }
 .exp-edit .w-voucher { min-width: 100px; }
 .exp-edit .x { font-size: 1.2rem; padding: 4px; }
 .exp-edit .x:disabled { opacity: .25; cursor: default; }
@@ -232,6 +232,15 @@ tr.pending td { opacity: .55; }
 .error-text { color: var(--red); font-weight: 600; }
 .exp-add { margin-bottom: 8px; }
 .exp-vendor { margin: 10px 0; }
+.exp-type { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
+.exp-type label { display: flex; gap: 10px; align-items: center; border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; cursor: pointer; }
+.exp-type label.on { border-color: var(--accent); background: #f2f8f4; }
+.exp-type input { min-height: 0; }
+.exp-type small { display: block; color: var(--muted); }
+.exp-other { margin: 0 0 8px; }
+.exp-trip { display: grid; gap: 8px; margin: 10px 0; }
+.trip-row { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(260px, 1.4fr) 150px 150px 28px; gap: 8px; align-items: end; }
+@media (max-width: 720px) { .exp-type { grid-template-columns: 1fr; } .trip-row { grid-template-columns: 1fr 1fr; } .trip-row .field:nth-child(-n+2) { grid-column: 1 / -1; } }
 .exp-summary { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 20px; background: #fafbf9; border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 14px; margin-top: 10px; }
 .exp-summary h4 { margin: 0 0 4px; font-size: .85rem; color: var(--muted); }
 .exp-summary p { display: flex; justify-content: space-between; gap: 10px; margin: 3px 0; }

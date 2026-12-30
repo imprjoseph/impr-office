@@ -6,6 +6,8 @@ export interface PrintPrepay { total: number; prior: number; refs: { id: string;
 /** 一列：一個案子的一個項目。一項分攤到多個專案時，每個專案各一列；預付資料只放在第一列，合計才不會重複。 */
 export interface PrintLine { key: string; date: string; code: string; project: string; item: string; note?: string | null; amount: number; prepay?: PrintPrepay | null; cont?: boolean; rowTotal: number }
 export interface PrintClaim {
+  /** 請款或報銷：表上的用詞。 */
+  word: string;
   description: string; claimant: string; status: string; claimDate: string; supplier?: string; approver?: string; draft?: boolean;
   lines: PrintLine[]; pays: { label: string; amount: number }[];
 }
@@ -16,7 +18,7 @@ const c = (t: string, sub?: string | null): Cell => ({ t, sub: sub || undefined 
 
 /** 請款彙總表，一筆或多筆請款共用；多筆時多列請款人與申請案清單。只要有一列是預付，就多列出總額、已預付、本次支付、尚未支付。 */
 function claimDoc(claims: PrintClaim[], range?: string): TableDoc {
-  const one = claims.length === 1 ? claims[0] : null;
+  const one = claims.length === 1 ? claims[0] : null, W = claims[0]?.word || "請款";
   const rows = claims.flatMap(x => x.lines.map(l => ({ ...l, claimant: x.claimant })));
   const pre = rows.some(r => r.prepay);
   const total = rows.reduce((s, r) => s + r.amount, 0);
@@ -34,7 +36,7 @@ function claimDoc(claims: PrintClaim[], range?: string): TableDoc {
     cur.amount += r.amount; byProject.set(key, cur);
   });
   const cols: Col[] = [{ label: "費用日期", w: 14 }, { label: "案件編號", w: 13 }, { label: "案名", w: 20 }, { label: "項目", w: 18 },
-    ...(one ? [] : [{ label: "請款人", w: 9 }]),
+    ...(one ? [] : [{ label: W + "人", w: 9 }]),
     ...(pre ? [{ label: "總額", w: 11, num: true }, { label: "已預付", w: 11, num: true }, { label: "本次支付", w: 11, num: true }, { label: "尚未支付", w: 11, num: true }] : [{ label: "金額", w: 12, num: true }])];
   const now = new Date(), today = now.getFullYear() + "/" + String(now.getMonth() + 1).padStart(2, "0") + "/" + String(now.getDate()).padStart(2, "0");
   const sections: TableDoc["sections"] = [];
@@ -49,19 +51,19 @@ function claimDoc(claims: PrintClaim[], range?: string): TableDoc {
   if (byProject.size > 1) sections.push({ title: "各案小計", cols: [{ label: "案件編號", w: 20 }, { label: "案名", w: 60 }, { label: "金額", w: 20, num: true }],
     rows: [...byProject.values()].map(p => [c(p.code || "—"), c(p.project), c(n(p.amount))]) });
   if (one && one.pays.length) sections.push({ title: "支付方式", cols: [{ label: "支付方式", w: 80 }, { label: "金額", w: 20, num: true }], rows: one.pays.map(p => [c(p.label), c(n(p.amount))]) });
-  if (!one) sections.push({ title: "申請案", cols: [{ label: "請款日期", w: 14 }, { label: "請款事由", w: 40 }, { label: "請款人", w: 14 }, { label: "狀態", w: 16 }, { label: "金額", w: 16, num: true }],
+  if (!one) sections.push({ title: "申請案", cols: [{ label: W + "日期", w: 14 }, { label: W + "事由", w: 40 }, { label: W + "人", w: 14 }, { label: "狀態", w: 16 }, { label: "金額", w: 16, num: true }],
     rows: claims.map(x => [c(d(x.claimDate)), c(x.description), c(x.claimant), c(x.status), c(n(x.lines.reduce((s, l) => s + l.amount, 0)))]) });
   const blank = c("");
   return {
-    title: "請款彙總表", subtitle: one ? one.description : (range || "") + "　共 " + claims.length + " 筆請款",
+    title: W + "彙總表", subtitle: one ? one.description : (range || "") + "　共 " + claims.length + " 筆" + W,
     watermark: one?.draft ? one.status : undefined,
-    meta: one ? [["請款人", one.claimant], ["請款日期", d(one.claimDate)], ["狀態", one.status + (one.approver ? "（核准：" + one.approver + "）" : "")],
+    meta: one ? [[W + "人", one.claimant], [W + "日期", d(one.claimDate)], ["狀態", one.status + (one.approver ? "（核准：" + one.approver + "）" : "")],
       ...(one.supplier ? [["付款對象", one.supplier] as [string, string]] : [])] : [],
     cols, sections, note: rows.some(r => later.has(r.key)) ? "＊ 同一筆預付的前後請款都在表內，合計的總額、已預付、尚未支付只算一次。" : undefined,
     rows: rows.map(r => [c(d(r.date)), c(r.code || "—"), c(r.project), c(r.item, r.note !== r.item ? r.note : ""), ...(one ? [] : [c(r.claimant)]),
       ...(pre ? [c(r.cont ? "" : n(full(r))), c(r.cont ? "" : n(prior(r))), c(n(r.amount)), c(r.cont ? "" : n(left(r)))] : [c(n(r.amount))])]),
     total: [c("合計"), blank, blank, blank, ...(one ? [] : [blank]), ...(pre ? [c(sum(last(full))), c(sum(outside)), c(n(total)), c(sum(last(left)))] : [c(n(total))])],
-    sign: ["請款人：＿＿＿＿＿", "主管：＿＿＿＿＿", "會計：＿＿＿＿＿", "製表日期：" + today],
+    sign: [W + "人：＿＿＿＿＿", "主管：＿＿＿＿＿", "會計：＿＿＿＿＿", "製表日期：" + today],
   };
 }
 
@@ -99,5 +101,5 @@ export function printClaims(claims: PrintClaim[], range?: string): boolean {
 /** 下載 PDF 檔。 */
 export function pdfClaims(claims: PrintClaim[], range?: string): Promise<void> {
   const one = claims.length === 1 ? claims[0] : null;
-  return downloadPdf("請款彙總表_" + (one ? one.description.slice(0, 40) + "_" + one.claimDate : claims.length + "筆"), claimDoc(claims, range));
+  return downloadPdf((claims[0]?.word || "請款") + "彙總表_" + (one ? one.description.slice(0, 40) + "_" + one.claimDate : claims.length + "筆"), claimDoc(claims, range));
 }
