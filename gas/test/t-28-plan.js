@@ -11,6 +11,16 @@ module.exports = (test, { assert }) => {
     const add = () => call('hazel', 'task.addFromTemplates', { project_id: project.id, template_ids: ids });
     assert.throws(add, /請先輸入客戶需求/);
     assert.throws(() => call('hazel', 'task.importMany', { project_id: project.id, tasks: [{ title: 'A' }] }), /請先輸入客戶需求/);
+    // 空白專案匯入時一起填需求：太短或有一列不對，工作和需求都不寫；重複匯入不會多存一筆需求
+    const blank = call('hazel', 'project.create', { record: { name: '空白匯入案' } }).project;
+    const bring = (needs, tasks) => call('hazel', 'task.importMany', { project_id: blank.id, needs, tasks });
+    assert.throws(() => bring('太短', [{ title: 'A' }]), /至少寫 10 個字/);
+    assert.throws(() => bring('約 200 人的室內論壇，要直播', [{ title: 'A' }, { title: '' }]), /第 2 項缺少/);
+    const before = call('hazel', 'project.get', { id: blank.id });
+    assert.deepStrictEqual([before.tasks.length, before.needs.length], [0, 0]);
+    assert.strictEqual(bring('約 200 人的室內論壇，要直播', [{ title: 'A' }]).length, 1);
+    assert.strictEqual(bring('約 200 人的室內論壇，要直播', [{ title: 'B' }]).length, 1);
+    assert.deepStrictEqual(call('hazel', 'project.get', { id: blank.id }).needs.map(n => n.content), ['約 200 人的室內論壇，要直播']);
     assert.throws(() => call('hazel', 'project.create', { record: { name: '直接套', start_date: '2027-05-10' }, applyTemplate: true }), /請先輸入客戶需求/);
     const need = (n, who) => call(who || 'hazel', 'plan.addNeed', { project_id: project.id, need: n });
     assert.throws(() => need({ source: '客戶需求', content: '太短' }), /至少寫 10 個字/);

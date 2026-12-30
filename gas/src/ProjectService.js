@@ -362,10 +362,10 @@ const TaskService = {
    * needs：空白專案還沒有客戶需求時，複製的畫面會一起填，和工作一次存進去。
    */
   copyFromProject(projectId, fromId, taskIds, keepOwners, ctx, needs) {
-    const need = needs ? normalizeNeed_({ source: '客戶需求', content: needs }) : null;
+    const need = typedNeed_(needs);
     return withScriptLock_(() => {
       const c = copyContext_(projectId, fromId);
-      if (need && !PlanService.forProject(projectId).length) repo_('project_needs').insert(Object.assign(need, { project_id: projectId }), ctx.account);
+      saveFirstNeed_(projectId, need, ctx);
       assertNeeds_(projectId);
       const want = {};
       taskIds.forEach(id => { want[id] = true; });
@@ -378,13 +378,14 @@ const TaskService = {
     });
   },
 
-  /** 從 Excel 匯入（前端讀檔、對好欄位）：專案裡已有同名工作的略過；沒寫負責人的由 PM 負責。 */
-  importMany(projectId, rows, ctx) {
-    const records = importTaskRows_(rows);
+  /** 從 Excel 匯入（前端讀檔、對好欄位）：專案裡已有同名工作的略過；沒寫負責人的由 PM 負責。空白專案可一起帶客戶需求。 */
+  importMany(projectId, rows, ctx, needs) {
+    const records = importTaskRows_(rows), need = typedNeed_(needs);
     return withScriptLock_(() => {
       prefetch_(['projects', 'project_tasks', 'project_needs']);
       const project = repo_('projects').findById(projectId);
       if (!project) throw new AppError(ERROR_CODES.NOT_FOUND, '找不到專案');
+      saveFirstNeed_(projectId, need, ctx);
       assertNeeds_(projectId);
       const have = {};
       repo_('project_tasks').findWhere(t => t.project_id === projectId).forEach(t => { have[taskKey_(t.title)] = true; });
@@ -703,6 +704,12 @@ function templatesFor_(project) {
   return sortBy_(repo_('task_templates').findAll().filter(t => templateAppliesTo_(t, type)), 'sort');
 }
 
+/** 複製或匯入工作時一起填的客戶需求：先檢查；專案還沒有需求才存（呼叫端持有 lock）。 */
+function typedNeed_(needs) { return needs ? normalizeNeed_({ source: '客戶需求', content: needs }) : null; }
+function saveFirstNeed_(projectId, need, ctx) {
+  if (need && !PlanService.forProject(projectId).length) repo_('project_needs').insert(Object.assign(need, { project_id: projectId }), ctx.account);
+}
+
 /** 匯入的工作先全部檢查過才寫，任何一列有問題就整批不寫。 */
 function importTaskRows_(rows) {
   if (!rows.length) throw new AppError(ERROR_CODES.VALIDATION, '沒有可以匯入的工作');
@@ -951,7 +958,7 @@ function projectRoutes_() {
       TaskService.copyFromProject(requireString_(p, 'project_id'), requireString_(p, 'from_project_id'),
         requireArray_(p, 'task_ids').map(String), p.keep_owners === true, ctx, p.needs ? requireString_(p, 'needs') : null) },
     'task.importMany': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
-      TaskService.importMany(requireString_(p, 'project_id'), requireArray_(p, 'tasks'), ctx) },
+      TaskService.importMany(requireString_(p, 'project_id'), requireArray_(p, 'tasks'), ctx, p.needs) },
     'task.addFromTemplates': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
       TaskService.addFromTemplates(requireString_(p, 'project_id'), requireArray_(p, 'template_ids').map(String), ctx) },
     'meeting.create': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
