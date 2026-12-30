@@ -219,6 +219,8 @@ export function ProjectDetail({ id, start }: { id: string; start?: string }) {
   const opts = useLoad<any>("project.options");
   const [tab, setTab] = useState(start === "contract" || start === "survey" || start === "close" ? start : "tasks");
   const [planning, setPlanning] = useState(start === "plan");
+  // 正在從別的專案複製工作；ask＝還沒有客戶需求，複製時要一起填
+  const [copying, setCopying] = useState<{ ask: boolean; typed: string } | null>(null);
   // 網址的 /plan 只在剛建好時用一次；關掉後拿掉，重新整理才不會又跳出來
   const endPlan = () => { setPlanning(false); if (/\/plan$/.test(location.hash)) history.replaceState(null, "", location.hash.replace(/\/plan$/, "")); };
   const [editing, setEditing] = useState(false);
@@ -273,8 +275,10 @@ export function ProjectDetail({ id, start }: { id: string; start?: string }) {
       </div>
       <Tabs value={tab} onChange={setTab} tabs={([["tasks", "工作"], ["contract", "合約要求"], ["survey", "場勘"], ["meetings", "會議"], ["suppliers", "供應商檔期"]] as [string, string][])
         .concat(data.canSeeFinance ? [["budget", "報價單與毛利"]] : []).concat([["close", "結案"]])} />
-      {tab === "tasks" && <Tasks project={p} tasks={data.tasks} needs={data.needs || []} options={opts.data} reload={reload} onPlan={() => setPlanning(true)} />}
-      {planning && <TaskPlan project={p} tasks={data.tasks} needs={data.needs || []} canSeeFinance={!!data.canSeeFinance} onClose={endPlan} onDone={() => { endPlan(); setTab("tasks"); reload(); }} />}
+      {tab === "tasks" && <Tasks project={p} tasks={data.tasks} needs={data.needs || []} options={opts.data} reload={reload} onPlan={() => setPlanning(true)} onCopy={() => setCopying({ ask: !data.tasks.length && !(data.needs || []).length, typed: "" })} />}
+      {planning && <TaskPlan project={p} tasks={data.tasks} needs={data.needs || []} canSeeFinance={!!data.canSeeFinance} onClose={endPlan} onDone={() => { endPlan(); setTab("tasks"); reload(); }}
+        onCopy={(saved, typed) => { setCopying({ ask: !saved && !data.tasks.length && !(data.needs || []).length, typed }); endPlan(); setTab("tasks"); if (saved) reload(); }} />}
+      {copying && <TaskCopy project={p} askNeeds={copying.ask} typed={copying.typed} onClose={() => setCopying(null)} onDone={() => { setCopying(null); reload(); }} />}
       {tab === "contract" && <Contracts project={p} items={data.contracts || []} canSeeFinance={!!data.canSeeFinance} reload={reload} />}
       {tab === "survey" && <Surveys key={newSurvey ? "new" : "list"} project={p} surveys={data.surveys || []} reload={reload} startNew={newSurvey} />}
       {tab === "meetings" && <Meetings project={p} meetings={data.meetings} reload={reload} />}
@@ -318,7 +322,7 @@ function taskFields(options: any): Field[] {
   ];
 }
 
-function Tasks({ project, tasks, needs, options, reload, onPlan }: { project: any; tasks: any[]; needs: any[]; options: any; reload: () => void; onPlan: () => void }) {
+function Tasks({ project, tasks, needs, options, reload, onPlan, onCopy }: { project: any; tasks: any[]; needs: any[]; options: any; reload: () => void; onPlan: () => void; onCopy: () => void }) {
   // 還沒有工作的專案，要先有客戶需求才能整批列工作（後端也會擋）
   const locked = !tasks.length && !needs.length;
   const lk = useLookups();
@@ -326,7 +330,6 @@ function Tasks({ project, tasks, needs, options, reload, onPlan }: { project: an
   const [editing, setEditing] = useState<any | null | undefined>(undefined);
   const [filter, setFilter] = useState("open");
   const [importing, setImporting] = useState(false);
-  const [copying, setCopying] = useState(false);
   const [fromFile, setFromFile] = useState(false);
   const [picked, setPicked] = useState<Record<string, boolean>>({});
   const { busy, run } = useAction();
@@ -381,7 +384,7 @@ function Tasks({ project, tasks, needs, options, reload, onPlan }: { project: an
         {!locked && <>
           <button className="btn" onClick={onPlan}>依需求列待辦</button>
           <button className="btn" onClick={() => setImporting(true)}>代入參考工作</button>
-          <button className="btn" onClick={() => setCopying(true)}>複製其他專案</button>
+          <button className="btn" onClick={onCopy}>複製其他專案</button>
           <button className="btn" onClick={() => setFromFile(true)}>從 Excel 匯入</button>
         </>}
         <button className={"btn" + (locked ? "" : " primary")} onClick={() => setEditing(null)}>＋ 新增工作</button>
@@ -390,13 +393,13 @@ function Tasks({ project, tasks, needs, options, reload, onPlan }: { project: an
       {tasks.length === 0 && (
         <div className="card hint-card">
           <b>{locked ? "列出工作前，先輸入客戶需求。" : "這個專案還沒有工作。"}</b>
-          <span className="muted">{locked ? "寫下客戶需求，或上傳需求書、報價單，系統會對照過去類似的專案列出待辦事項。" : "客戶需求已經存好，可以依需求列出待辦，或用上面的其他方式加入。"}</span>
+          <span className="muted">{locked ? "寫下客戶需求，或上傳需求書、報價單，系統會對照過去類似的專案列出待辦事項；也可以直接從別的專案複製工作。" : "客戶需求已經存好，可以依需求列出待辦，或用上面的其他方式加入。"}</span>
           <button className="btn primary" onClick={onPlan}>{locked ? "輸入客戶需求" : "依需求列待辦"}</button>
+          <button className="btn" onClick={onCopy}>從別的專案複製</button>
         </div>
       )}
       {importing && <TemplateImport project={project} onClose={() => setImporting(false)} onDone={() => { setImporting(false); reload(); }} />}
       {fromFile && <TaskImport project={project} tasks={tasks} options={options} onClose={() => setFromFile(false)} onDone={() => { setFromFile(false); reload(); }} />}
-      {copying && <TaskCopy project={project} onClose={() => setCopying(false)} onDone={() => { setCopying(false); reload(); }} />}
       {chosen.length > 0 && (
         <div className="toolbar pick-bar">
           <b>已勾選 {chosen.length} 項</b>
@@ -476,15 +479,16 @@ function TemplateImport({ project, onClose, onDone }: { project: any; onClose: (
 }
 
 /** 複製其他專案的工作：先選專案，再勾選工作；截止日依兩案活動日期的差距平移，狀態從未開始起算。 */
-function TaskCopy({ project, onClose, onDone }: { project: any; onClose: () => void; onDone: () => void }) {
+function TaskCopy({ project, askNeeds, typed, onClose, onDone }: { project: any; askNeeds: boolean; typed: string; onClose: () => void; onDone: () => void }) {
   const list = useLoad<any[]>("project.list");
   const [q, setQ] = useState("");
   const [from, setFrom] = useState<any | null>(null);
+  const [needs, setNeeds] = useState(typed); // 放在這一層，換專案時寫好的不會不見
   const rows = copySources(list.data || [], project.project_type, project.id)
     .filter(p => !q || (p.name + p.code + (p.client_name || "")).toLowerCase().includes(q.toLowerCase()));
   return (
     <Modal title={from ? "複製「" + from.name + "」的工作" : "複製其他專案的工作"} onClose={onClose} wide>
-      {from ? <TaskCopyPick key={from.id} project={project} from={from} onBack={() => setFrom(null)} onDone={onDone} /> : <>
+      {from ? <TaskCopyPick key={from.id} project={project} from={from} askNeeds={askNeeds} needs={needs} setNeeds={setNeeds} onBack={() => setFrom(null)} onDone={onDone} /> : <>
         <p className="muted small">選一個專案，下一步再勾選要複製的工作。同活動類型的排在前面。</p>
         <div className="toolbar"><input type="search" placeholder="搜尋名稱、編號、客戶" value={q} onChange={e => setQ(e.target.value)} aria-label="搜尋要複製的專案" /></div>
         <Loading error={list.error} loading={list.loading && !list.data} />
@@ -498,7 +502,7 @@ function TaskCopy({ project, onClose, onDone }: { project: any; onClose: () => v
   );
 }
 
-function TaskCopyPick({ project, from, onBack, onDone }: { project: any; from: any; onBack: () => void; onDone: () => void }) {
+function TaskCopyPick({ project, from, askNeeds, needs, setNeeds, onBack, onDone }: { project: any; from: any; askNeeds: boolean; needs: string; setNeeds: (v: string) => void; onBack: () => void; onDone: () => void }) {
   const lk = useLookups();
   const ids = { project_id: project.id, from_project_id: from.id };
   const { data, error, loading } = useLoad<any>("task.copyPreview", ids);
@@ -513,12 +517,15 @@ function TaskCopyPick({ project, from, onBack, onDone }: { project: any; from: a
   const toggle = (id: string) => setPicked({ ...sel, [id]: !sel[id] });
   const all = (on: boolean) => setPicked(Object.fromEntries(open.map(i => [i.id, on])));
   const ownerOf = (i: any) => (keepOwners && i.owner_account) || data.pm_account;
+  const short = askNeeds && needs.trim().length < 10;
   const add = async () => {
-    const r = await run(() => call<any[]>("task.copyFromProject", { ...ids, task_ids: chosen.map(i => i.id), keep_owners: keepOwners }), "已複製 " + chosen.length + " 項工作");
+    const r = await run(() => call<any[]>("task.copyFromProject", { ...ids, ...(askNeeds ? { needs: needs.trim() } : {}), task_ids: chosen.map(i => i.id), keep_owners: keepOwners }), "已複製 " + chosen.length + " 項工作");
     if (r) onDone();
   };
   return (
     <>
+      {askNeeds && <label className="field full" style={{ marginBottom: 12 }}><span>這個案子的客戶需求（必填，至少 10 個字）</span>
+        <textarea rows={3} maxLength={8000} value={needs} onChange={e => setNeeds(e.target.value)} placeholder="人數、形式、特別要求、期限…" /></label>}
       <Loading error={error} loading={loading && !data} />
       {data && <>
         <p className="muted small">
@@ -542,8 +549,9 @@ function TaskCopyPick({ project, from, onBack, onDone }: { project: any; from: a
           ))}</tbody></table></div>
       </>}
       <div className="modal-foot">
+        {short && chosen.length > 0 && <span className="muted small">寫好客戶需求就能複製</span>}
         <button className="btn" onClick={onBack}>← 換專案</button>
-        <button className="btn primary" disabled={busy || !chosen.length} onClick={add}>{busy ? "複製中…" : "複製 " + chosen.length + " 項工作"}</button>
+        <button className="btn primary" disabled={busy || short || !chosen.length} onClick={add}>{busy ? "複製中…" : "複製 " + chosen.length + " 項工作"}</button>
       </div>
     </>
   );

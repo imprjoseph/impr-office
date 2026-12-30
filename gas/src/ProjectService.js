@@ -359,10 +359,13 @@ const TaskService = {
   /**
    * 只帶工作內容（項目、分類、重要性、備註、日期）；狀態從「未開始」起算，進度、卡關、會議關聯不帶。
    * keepOwners：沿用原負責人與協辦人（已離職的改由這個專案的 PM 負責）；否則全部由這個專案的 PM 負責。
+   * needs：空白專案還沒有客戶需求時，複製的畫面會一起填，和工作一次存進去。
    */
-  copyFromProject(projectId, fromId, taskIds, keepOwners, ctx) {
+  copyFromProject(projectId, fromId, taskIds, keepOwners, ctx, needs) {
+    const need = needs ? normalizeNeed_({ source: '客戶需求', content: needs }) : null;
     return withScriptLock_(() => {
       const c = copyContext_(projectId, fromId);
+      if (need && !PlanService.forProject(projectId).length) repo_('project_needs').insert(Object.assign(need, { project_id: projectId }), ctx.account);
       assertNeeds_(projectId);
       const want = {};
       taskIds.forEach(id => { want[id] = true; });
@@ -946,7 +949,7 @@ function projectRoutes_() {
     'task.copyPreview': { roles: INTERNAL_ROLES_, handler: p => TaskService.copyPreview(requireString_(p, 'project_id'), requireString_(p, 'from_project_id')) },
     'task.copyFromProject': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
       TaskService.copyFromProject(requireString_(p, 'project_id'), requireString_(p, 'from_project_id'),
-        requireArray_(p, 'task_ids').map(String), p.keep_owners === true, ctx) },
+        requireArray_(p, 'task_ids').map(String), p.keep_owners === true, ctx, p.needs ? requireString_(p, 'needs') : null) },
     'task.importMany': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
       TaskService.importMany(requireString_(p, 'project_id'), requireArray_(p, 'tasks'), ctx) },
     'task.addFromTemplates': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>

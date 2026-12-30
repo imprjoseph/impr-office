@@ -278,8 +278,13 @@ module.exports = (test, { assert }) => {
     // 沒填活動日期：可以複製，截止日空白；不沿用時全部給 PM
     const nodate = call('hazel', 'project.create', { record: { name: '日期未定' } }).project;
     assert.throws(() => call('hazel', 'task.copyFromProject', { ...ids, project_id: nodate.id }), /請先輸入客戶需求/);
-    call('hazel', 'plan.addNeed', { project_id: nodate.id, need: { source: '需求書', file_name: '需求書.pdf' } });
-    const free = call('hazel', 'task.copyFromProject', { ...ids, project_id: nodate.id });
+    // 空白專案：複製時一起填客戶需求；太短就整批不寫；已經有需求的不會重複存
+    const blank = { ...ids, project_id: nodate.id };
+    assert.throws(() => call('hazel', 'task.copyFromProject', { ...blank, needs: '太短' }), /至少寫 10 個字/);
+    assert.strictEqual(call('hazel', 'project.get', { id: nodate.id }).tasks.length, 0);
+    const free = call('hazel', 'task.copyFromProject', { ...blank, needs: '約 200 人的室內論壇，要直播' });
+    call('hazel', 'task.copyFromProject', { ...blank, needs: '約 200 人的室內論壇，要直播' });
+    assert.deepStrictEqual(call('hazel', 'project.get', { id: nodate.id }).needs.map(n => n.content), ['約 200 人的室內論壇，要直播']);
     assert.ok(free.length === 3 && free.every(t => !t.due_date && t.owner_account === 'hazel' && !t.assistant_account));
     assert.throws(() => call('hazel', 'task.copyPreview', { project_id: src.id, from_project_id: src.id }), /其他專案/);
     assert.throws(() => call('pt1', 'task.copyPreview', args), e => e.code === 'FORBIDDEN_ERROR');

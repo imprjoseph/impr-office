@@ -60,8 +60,8 @@ export function NeedsCard({ needs, onPlan }: { needs: any[]; onPlan: () => void 
   );
 }
 
-export function TaskPlan({ project, tasks, needs, canSeeFinance, onClose, onDone }: {
-  project: any; tasks: any[]; needs: any[]; canSeeFinance: boolean; onClose: () => void; onDone: () => void;
+export function TaskPlan({ project, tasks, needs, canSeeFinance, onClose, onDone, onCopy }: {
+  project: any; tasks: any[]; needs: any[]; canSeeFinance: boolean; onClose: () => void; onDone: () => void; onCopy: (needSaved: boolean, typed: string) => void;
 }) {
   const { busy, run } = useAction();
   const [content, setContent] = useState("");
@@ -159,6 +159,11 @@ export function TaskPlan({ project, tasks, needs, canSeeFinance, onClose, onDone
   const saveOnly = async () => {
     if (await run(() => call("plan.addNeed", { project_id: project.id, need: need() }), "已儲存客戶需求")) onDone();
   };
+  // 改從別的專案複製：這裡已經填好的需求（含檔案）先存起來，複製時就不用再填
+  const copy = async () => {
+    if (!fresh) return onCopy(false, content);
+    if (await run(() => call("plan.addNeed", { project_id: project.id, need: need() }), "已儲存客戶需求")) onCopy(true, "");
+  };
   const set = (key: string, patch: Partial<Row>) => setRows(l => (l || []).map(r => r.key === key ? { ...r, ...patch } : r));
   const toggleArea = (name: string, on: boolean) => {
     const next = areas.map(a => (a.name === name ? { ...a, on, set: true } : a));
@@ -201,6 +206,8 @@ export function TaskPlan({ project, tasks, needs, canSeeFinance, onClose, onDone
       <p className="muted small">需求與檔案會交給 Claude AI 讀，上傳的報價單會連同裡面的金額；不想讓 AI 看到金額，請用系統裡的報價單，或先刪掉金額。檔案本身不保存，系統只留檔名、你寫的需求和 AI 整理的重點。</p>
       {err && <p className="error">{err}</p>}
       <div className="modal-foot">
+        <button className="btn" disabled={busy || starting} onClick={copy}>從別的專案複製</button>
+        <span className="spacer" />
         <button className="btn" onClick={onClose}>取消</button>
         <button className="btn" disabled={busy || starting || !fresh} onClick={saveOnly}>只存需求</button>
         <button className="btn primary" disabled={busy || starting || !ready} onClick={start}>{starting ? "準備中…" : "列出待辦事項"}</button>
