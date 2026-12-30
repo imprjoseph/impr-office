@@ -712,7 +712,7 @@ function ExpenseEditor({ kind, initial, selfId, onSubmit, onCancel }: { kind: Ki
     ev.preventDefault();
     setErr("");
     const send = ((ev.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value === "send";
-    if (kind === "reimb" && !budgetId && !advList.error && (!advList.data || advances.length > 0)) return setErr("請先選這次的預算是哪一筆暫支款；沒有先領錢的話，選「沒有暫支」");
+    if (kind === "reimb" && !budgetId && !advList.error && (!advList.data || advances.length > 0)) return setErr("請先選這次用哪一筆暫支款；沒有先領錢的話，選「沒有暫支」");
     if (budget && !rows.some(r => r.advance_ref)) return setErr("選了暫支款「" + budget.description + "」，但沒有一列是用「沖銷暫支款」付的；如果沒有用到這筆錢，請改選「沒有暫支」");
     if (send && budget && leftAfter > 0 && !advDone) return setErr("請選這筆暫支款「之後還會再報」，還是「報完了，剩下的繳回」");
     for (const [i, r] of rows.entries()) {
@@ -801,7 +801,7 @@ function ExpenseEditor({ kind, initial, selfId, onSubmit, onCancel }: { kind: Ki
         <label className="field full"><span>匯款資料（銀行、分行、帳號、戶名）</span><input value={head.payee_bank} onChange={e => setHead({ ...head, payee_bank: e.target.value })} /></label>
       </div>}
       {kind === "reimb" && <div className="exp-budget">
-        <label className="field"><span>這次的預算：用哪一筆暫支款？</span>
+        <label className="field"><span>這次用哪一筆暫支款？</span>
           <select value={budgetId} onChange={e => pickBudget(e.target.value)} disabled={!advList.data && !advList.error}>
             <option value="">{advList.data || advList.error ? "請選擇" : "讀取中…"}</option>
             {advances.map(x => <option key={x.id} value={x.id}>{shortDate(advanceDate(x))} {x.description}　領 {money(x.amount)}，剩 {money(x.advance.left)}</option>)}

@@ -161,7 +161,7 @@ function drawForm(d: FormData): HTMLCanvasElement[] {
   if (d.advances.length) row([label("超出暫支說明", 100), { t: "", w: FW - 100 }], 34);
   y += 10;
   room(4 * 17 + 70);
-  ["1. 收據及發票應與活動期間及地點相符。", "2. 收據蓋免用統一發票章（含統編），電子發票要打統編，三聯發票請檢查抬頭、統編是否正確。", "3. 勞務報酬單的具領人資料要填寫完整。", "4. 實際支出不得超出預算；事前漏估而且確有必要的，才能事後補請。"].forEach(t => line(t, 11, { color: "#555" }));
+  ["1. 收據及發票應與活動期間及地點相符。", "2. 收據蓋免用統一發票章（含統編），電子發票要打統編，三聯發票請檢查抬頭、統編是否正確。", "3. 勞務報酬單的具領人資料要填寫完整。", "4. 實際支出不得超出暫支金額；事前漏估而且確有必要的，才能事後補請。"].forEach(t => line(t, 11, { color: "#555" }));
   y += 26; font(13); g.fillStyle = "#222"; g.textAlign = "left";
   ["申請人：", "主管：", "財務："].forEach((t, i) => g.fillText(t, M + i * FW / 3, y));
   const now = new Date(), two = (n: number) => String(n).padStart(2, "0");
