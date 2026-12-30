@@ -54,7 +54,7 @@ export function linesOf(d: FormData): Line[] {
   const papers = (r: FormRow) => (r.sameReceipt || !r.voucherType || r.voucherType === "無憑證" ? 0 : r.voucherNo.split(/[、,，\s]+/).filter(Boolean).length || 1);
   const spent = [...d.rows].sort((a, b) => a.date.localeCompare(b.date)).map(r => ({ date: r.date, item: r.item, note: r.note, budget: take(budget, r.item), before: take(before, r.item), papers: papers(r), amount: r.amount,
     remark: [payLabel(r.method) + (r.who && r.who !== d.claimant ? "：" + r.who : ""), r.sameReceipt ? "與上列同一張單據" : r.voucherType === "無憑證" ? "無憑證" : r.voucherNo, r.projects].filter(Boolean).join("／") }));
-  const rest = [...new Set([...budget.keys(), ...before.keys()])].map(item => ({ date: "", item, note: "", budget: budget.get(item) || null, before: before.get(item) || null, papers: null, amount: null, remark: before.get(item) ? "之前已報，這次沒有支出" : "有編預算，這次沒有支出" }));
+  const rest = [...new Set([...budget.keys(), ...before.keys()])].map(item => ({ date: "", item, note: "", budget: budget.get(item) || null, before: before.get(item) || null, papers: null, amount: null, remark: before.get(item) ? "之前已報，這次沒有支出" : "有暫支，這次沒有支出" }));
   return [...spent, ...rest];
 }
 
@@ -118,7 +118,7 @@ function drawForm(d: FormData): HTMLCanvasElement[] {
 
   // 明細：分過幾次報的才有「之前已報」這一欄
   const again = d.advances.some(a => a.before.length), all = linesOf(d), CAT = 44;
-  const cols: [string, number, "left" | "center" | "right"][] = [["日期", 46, "center"], ["項目", 88, "left"], ["用途說明", again ? 128 : 168, "left"], ["預算", 66, "right"], ...(again ? [["之前已報", 66, "right"] as [string, number, "right"]] : []), ["單據數", 48, "right"], ["實支金額", 74, "right"]];
+  const cols: [string, number, "left" | "center" | "right"][] = [["日期", 46, "center"], ["項目", 88, "left"], ["用途說明", again ? 128 : 168, "left"], ["暫支金額", 66, "right"], ...(again ? [["之前已報", 66, "right"] as [string, number, "right"]] : []), ["單據數", 48, "right"], ["實支金額", 74, "right"]];
   cols.push(["備註", FW - CAT - cols.reduce((s, c) => s + c[1], 0), "left"]);
   const boxes = (v: string[], o: Partial<Box> = {}): Box[] => cols.map((c, i) => ({ t: v[i], w: c[1], align: c[2], ...o }));
   const head = () => row([label("類別", CAT), ...cols.map(c => ({ t: c[0], w: c[1], align: c[2] === "left" ? "center" as const : c[2], bg: HEAD, bold: true }))], 27);
@@ -158,7 +158,7 @@ function drawForm(d: FormData): HTMLCanvasElement[] {
   if (s.card) calc("公司刷卡（公司直接付給銀行，不退給同仁）", s.card);
   if (s.own) calc("同仁代墊（公司要付還）", s.own);
   calc(s.net > 0 ? "須補請：公司要付給同仁" : s.net < 0 ? "應繳回：同仁要還給公司" : "這次不用退補", Math.abs(s.net), { bg: RESULT, bold: true, size: 15 });
-  if (d.advances.length) row([label("超出預算說明", 100), { t: "", w: FW - 100 }], 34);
+  if (d.advances.length) row([label("超出暫支說明", 100), { t: "", w: FW - 100 }], 34);
   y += 10;
   room(4 * 17 + 70);
   ["1. 收據及發票應與活動期間及地點相符。", "2. 收據蓋免用統一發票章（含統編），電子發票要打統編，三聯發票請檢查抬頭、統編是否正確。", "3. 勞務報酬單的具領人資料要填寫完整。", "4. 實際支出不得超出預算；事前漏估而且確有必要的，才能事後補請。"].forEach(t => line(t, 11, { color: "#555" }));
