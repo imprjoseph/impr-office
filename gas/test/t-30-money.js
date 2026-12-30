@@ -405,6 +405,11 @@ module.exports = (test, { assert }) => {
     assert.strictEqual(left().left, 10000, '草稿不算');
     r = go(r, 'amy', 'submit');
     assert.strictEqual(left().left, 4000);
+    assert.strictEqual(JSON.stringify(call('amy', 'expense.advances', {}).map(e => [e.id, e.advance.left])), JSON.stringify([[adv.id, 4000]]));
+    assert.strictEqual(call('hazel', 'expense.advances', {}).length, 0, '別人的看不到');
+    let forHazel = mk([row('同仁暫支款', 700, { payer_account: 'hazel' })]); // 別人幫忙申請、自己領的，也選得到
+    forHazel = go(go(go(forHazel, 'amy', 'submit'), 'mgr', 'approve'), 'acc', 'pay');
+    assert.strictEqual(call('hazel', 'expense.advances', {})[0].id, forHazel.id);
     assert.throws(() => mk([settle(4001)]), /只剩 4000 元/);
     const dash = call('mgr', 'dashboard.me', {}).approvals;
     assert.strictEqual(JSON.stringify([dash.expenses, dash.reimburse]), JSON.stringify([1, 1]));

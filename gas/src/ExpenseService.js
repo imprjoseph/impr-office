@@ -248,6 +248,15 @@ const ExpenseService = {
     });
   },
 
+  /** 我領到的（或我申請的）暫支款：報銷時選哪一筆當預算。含已經沖完的，導出報銷表要用；left 是還能沖銷多少。 */
+  advances(ctx) {
+    const rows = repo_('expense_claims').findAll();
+    const settled = advanceSettled_(rows);
+    return sortBy_(rows.filter(e => expenseCounted_(e.status) && isAdvance_(e) && expensePaid_(e) > 0 &&
+      (e.claimant_account === ctx.account || expenseItems_(e)[0].payer_account === ctx.account)), 'created_at').reverse()
+      .map(e => Object.assign({}, e, { advance: { settled: settled[e.id] || 0, left: round2_(expensePaid_(e) - (settled[e.id] || 0)) } }));
+  },
+
   /** scope：mine 我的、approve 待我核准、pay 待付款（會計）、all 全部（財務角色）。 */
   list(scope, ctx) {
     const rows = repo_('expense_claims').findAll();
@@ -635,6 +644,7 @@ function expenseRoutes_() {
     'expense.payees': { roles: INTERNAL_ROLES_, handler: () => EXPENSE_PAYEES_ },
     'expense.options': { roles: INTERNAL_ROLES_, handler: () => ({ categories: EXPENSE_CATEGORIES, payMethods: EXPENSE_PAY_METHODS_, vouchers: EXPENSE_VOUCHERS_, payKinds: EXPENSE_PAY_KINDS_ }) },
     'expense.list': { roles: INTERNAL_ROLES_, prefetch: EXPENSE_LIST_TABLES_, resultCache: { tables: EXPENSE_LIST_TABLES_ }, handler: (p, ctx) => ExpenseService.list(requireString_(p, 'scope'), ctx) },
+    'expense.advances': { roles: INTERNAL_ROLES_, handler: (p, ctx) => ExpenseService.advances(ctx) },
     'expense.create': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
       ExpenseService.create(pickAllowed_(p.record || {}, EXPENSE_FIELDS_, '請款'), ctx) },
     'expense.update': { roles: INTERNAL_ROLES_, handler: (p, ctx) => {

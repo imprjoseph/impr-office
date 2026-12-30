@@ -238,6 +238,9 @@ tr.pending td { opacity: .55; }
 .exp-type input { min-height: 0; }
 .exp-type small { display: block; color: var(--muted); }
 .exp-other { margin: 0 0 8px; }
+.exp-budget { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 14px; margin: 10px 0; background: #fffbea; }
+.exp-budget p { margin: 8px 0 0; }
+.exp-budget .tag { margin-right: 6px; }
 .exp-trip { display: grid; gap: 8px; margin: 10px 0; }
 .trip-row { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(260px, 1.4fr) 150px 150px 28px; gap: 8px; align-items: end; }
 @media (max-width: 720px) { .exp-type { grid-template-columns: 1fr; } .trip-row { grid-template-columns: 1fr 1fr; } .trip-row .field:nth-child(-n+2) { grid-column: 1 / -1; } }

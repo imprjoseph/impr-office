@@ -224,7 +224,8 @@ export default function Expenses({ kind }: { kind: Kind }) {
     const ids = [...new Set(itemsOf(e).map(r => r.advance_ref).filter(Boolean))] as string[];
     const counted = !["draft", "rejected"].includes(e.status);
     const own = (id: string) => itemsOf(e).filter(r => r.advance_ref === id).reduce((s, r) => s + rowTotal(r), 0);
-    const advances = ids.map(id => mine.find(x => x.id === id)).filter(Boolean);
+    const got: any[] = ids.some(id => !mine.some(x => x.id === id)) ? await call<any[]>("expense.advances").catch(() => []) : [];
+    const advances = ids.map(id => mine.find(x => x.id === id) || got.find(x => x.id === id)).filter(Boolean);
     const linked = itemsOf(e).flatMap(r => allocsOf(r).map(a => lk.projects.find(p => p.id === a.project_id))).filter(Boolean) as any[];
     const projects = [...new Map(linked.map(p => [p.id, p])).values()];
     reimburseForm({
@@ -553,13 +554,29 @@ function ExpenseEditor({ kind, initial, selfId, onSubmit, onCancel }: { kind: Ki
     && !(unpaidOf(e) > 0 && (paidOf(e) > 0 || planOf(e).length > 0)))
     .flatMap(e => itemsOf(e).map((r, k) => ({ r, k })).filter(({ r }) => r.pay_method !== ADVANCE).map(({ r, k }) => ({ key: e.id + "#" + k, date: claimDateOf(e), description: e.description || "", item: r.item, amount: rowTotal(r), paid: e.status === "paid",
       projectId: r.project_id || null, prepay: r.prepay || null, row: r, claim: e })));
-  // 可以沖銷的暫支款：已經領到、還有餘額的
-  const advances = (mine.data || []).filter(e => !e._pending && e.id !== selfId && e.advance?.left > 0);
-  const advancesOf = (who?: string | null) => advances.filter(e => itemsOf(e)[0]?.payer_account === who);
+  // 報銷的預算就是暫支款：整張先選是哪一筆（或沒有暫支），明細的「沖銷暫支款」都算在這一筆
+  const advList = useLoad<any[]>(kind === "reimb" || mixed ? "expense.advances" : null);
+  const oldRef = rows.find(r => r.advance_ref)?.advance_ref || "";
+  const advances = (advList.data || []).filter(e => e.advance?.left > 0 || e.id === oldRef);
+  const [budgetId, setBudgetId] = useState<string>(() => oldRef || (initial ? "none" : ""));
+  const budget = advances.find(e => e.id === budgetId);
+  const settling = rows.filter(r => r.pay_method === SETTLE && r.advance_ref).reduce((t, r) => t + rowTotal(r), 0);
   const advanceDate = (e: any) => paymentsOf(e)[0]?.paid_date || String(e.paid_at || claimDateOf(e)).slice(0, 10);
-  const pickAdvance = (id: string): Partial<Item> => { const e = advances.find(x => x.id === id); return { advance_ref: id || null, advance_date: e ? advanceDate(e) : null }; };
-  // 只有一筆暫支款時直接帶入
-  const forPay = (method: string, who: string | null): Partial<Item> => { const l = method === SETTLE ? advancesOf(who) : []; return l.length === 1 ? pickAdvance(l[0].id) : { advance_ref: null, advance_date: null }; };
+  const refOf = (e: any): Partial<Item> => ({ pay_method: SETTLE, payer_account: itemsOf(e)[0]?.payer_account || null, advance_ref: e.id, advance_date: advanceDate(e) });
+  const forPay = (method: string): Partial<Item> => (method === SETTLE && budget ? refOf(budget) : { advance_ref: null, advance_date: null });
+  // 選了暫支款：代墊的列改成沖銷；公司刷卡的不動。改成沒有暫支：原本沖銷的列改回代墊
+  const pickBudget = (id: string) => {
+    setBudgetId(id);
+    const e = advances.find(x => x.id === id);
+    setRows(rs => rs.map(r => (e && (r.pay_method === "同仁代墊" || r.pay_method === SETTLE) ? { ...r, ...refOf(e) }
+      : !e && r.advance_ref ? { ...r, pay_method: "同仁代墊", payer_account: lk.me.account, advance_ref: null, advance_date: null } : r)));
+  };
+  const bringBudget = () => {
+    if (!budget) return;
+    const has = new Set(rows.map(r => r.item.trim())), add = itemsOf(budget).filter(b => !has.has(b.item));
+    add.forEach(b => loadLines(b.project_id));
+    setRows(rs => [...rs.filter(r => r.item.trim() || r.unit_price != null), ...add.map(b => ({ ...blankRow(lk.me.account, b.project_id), item: b.item, note: b.note || "", ...refOf(budget) }))]);
+  };
   const usedRefs = new Set(rows.flatMap(r => (r.prepay?.refs || []).map(x => x.id)));
   // 沒自己改過本次支付時：有已預付就自動帶餘額，第一次付則留給申請人填
   const settle = (r: Item): Item => {
@@ -608,6 +625,8 @@ function ExpenseEditor({ kind, initial, selfId, onSubmit, onCancel }: { kind: Ki
     ev.preventDefault();
     setErr("");
     const send = ((ev.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value === "send";
+    if (kind === "reimb" && !budgetId && !advList.error && (!advList.data || advances.length > 0)) return setErr("請先選這次的預算是哪一筆暫支款；沒有先領錢的話，選「沒有暫支」");
+    if (budget && !rows.some(r => r.advance_ref)) return setErr("選了暫支款「" + budget.description + "」，但沒有一列是用「沖銷暫支款」付的；如果沒有用到這筆錢，請改選「沒有暫支」");
     for (const [i, r] of rows.entries()) {
       const n = "第 " + (i + 1) + " 列";
       if (!r.date) return setErr(n + "請填費用日期");
@@ -624,7 +643,7 @@ function ExpenseEditor({ kind, initial, selfId, onSubmit, onCancel }: { kind: Ki
         if (Math.abs(sum - rowTotal(r)) >= 1) return setErr(n + "分攤合計 " + money(sum) + " ≠ 總額 " + money(rowTotal(r)) + "，可按「平均分攤」");
       }
       if (PERSON_METHODS.includes(r.pay_method) && !r.payer_account) return setErr(n + "請選是哪位同仁" + payLabel(r.pay_method));
-      if (r.pay_method === SETTLE && !r.advance_ref && !r.advance_date) return setErr(n + "請選沖銷哪一筆暫支款，或填暫支日期");
+      if (r.pay_method === SETTLE && !r.advance_ref && !r.advance_date) return setErr(n + "請填暫支日期");
       if (r.pay_method === SETTLE && r.advance_ref) {
         const adv = advances.find(x => x.id === r.advance_ref), used = rows.filter(x => x.advance_ref === r.advance_ref).reduce((t, x) => t + rowTotal(x), 0);
         if (adv && used > adv.advance.left) return setErr("「" + adv.description + "」只剩 " + money(adv.advance.left) + " 元可以沖銷，這張用了 " + money(used) + "；超過的部分請另加一列「同仁代墊」");
@@ -693,6 +712,22 @@ function ExpenseEditor({ kind, initial, selfId, onSubmit, onCancel }: { kind: Ki
         <label className="field"><span>清單沒有的廠商：直接填名稱</span><input value={head.payee_name} onChange={e => setHead({ ...head, payee_name: e.target.value })} /></label>
         <label className="field full"><span>匯款資料（銀行、分行、帳號、戶名）</span><input value={head.payee_bank} onChange={e => setHead({ ...head, payee_bank: e.target.value })} /></label>
       </div>}
+      {kind === "reimb" && <div className="exp-budget">
+        <label className="field"><span>這次的預算：用哪一筆暫支款？</span>
+          <select value={budgetId} onChange={e => pickBudget(e.target.value)} disabled={!advList.data && !advList.error}>
+            <option value="">{advList.data || advList.error ? "請選擇" : "讀取中…"}</option>
+            {advances.map(x => <option key={x.id} value={x.id}>{shortDate(advanceDate(x))} {x.description}　領 {money(x.amount)}，剩 {money(x.advance.left)}</option>)}
+            {oldRef && !budget && advList.data && <option value={oldRef}>（原本選的暫支款）</option>}
+            <option value="none">沒有暫支（自己先墊，或公司刷卡）</option>
+          </select></label>
+        {advList.data && !advances.length && <p className="muted small">你目前沒有已經領到、還沒報銷完的暫支款，選「沒有暫支」就可以。</p>}
+        {budget && <div className="exp-budget-box">
+          <p>{itemsOf(budget).map((b, i) => <span key={i} className="tag">{b.item} {money(rowTotal(b))}</span>)}
+            <button type="button" className="btn small" onClick={bringBudget}>＋ 把這些項目帶進明細</button></p>
+          <p>預算 <b>{money(budget.amount)}</b>{budget.advance.settled > 0 ? "，之前已報 " + money(budget.advance.settled) : ""}，這次沖銷 <b>{money(settling)}</b>，
+            {settling > budget.advance.left ? <b className="error-text">超出 {money(settling - budget.advance.left)}：超過的部分請另加一列「同仁代墊」</b> : <>還剩 <b>{money(budget.advance.left - settling)}</b></>}</p>
+        </div>}
+      </div>}
       {kind === "reimb" && <div className="exp-trip">
         <label className="check"><input type="checkbox" checked={!!trip} onChange={e => setTrip(e.target.checked ? { place: lk.projects.find(p => p.id === rows[0]?.project_id)?.venue || "", groups: [{ people: lk.nameOf(lk.me.account), tasks: [], start: "", end: "" }] } : null)} /> 這是出差（報銷表會印出地點、人員、任務）</label>
         {trip && <>
@@ -735,21 +770,15 @@ function ExpenseEditor({ kind, initial, selfId, onSubmit, onCancel }: { kind: Ki
                 <td className="num"><b>{money(total)}</b>{r.prepay && fullTotal(r) > 0 && <small className="muted block">總額 {money(fullTotal(r))}</small>}</td>
                 <td className="w-note"><input value={r.note || ""} placeholder="用途、地點、對象" onChange={e => setRow(i, { note: e.target.value })} aria-label="費用說明" /></td>
                 {showPay && <td className="w-pay">
-                  <select value={r.pay_method} onChange={e => { const who = PERSON_METHODS.includes(e.target.value) ? (r.payer_account || lk.me.account) : null; setRow(i, { pay_method: e.target.value, payer_account: who, ...forPay(e.target.value, who) }); }} aria-label="支付方式">
+                  <select value={r.pay_method} onChange={e => { const who = PERSON_METHODS.includes(e.target.value) ? (r.payer_account || lk.me.account) : null; setRow(i, { pay_method: e.target.value, payer_account: who, ...forPay(e.target.value) }); }} aria-label="支付方式">
                     {(mixed ? PAY_METHODS : REIMB_METHODS).map(m => <option key={m} value={m}>{payLabel(m)}</option>)}
                   </select>
-                  {PERSON_METHODS.includes(r.pay_method) && (
-                    <select className="sub" value={r.payer_account || ""} onChange={e => setRow(i, { payer_account: e.target.value || null, ...forPay(r.pay_method, e.target.value || null) })} aria-label="哪位同仁">
+                  {PERSON_METHODS.includes(r.pay_method) && !r.advance_ref && (
+                    <select className="sub" value={r.payer_account || ""} onChange={e => setRow(i, { payer_account: e.target.value || null })} aria-label="哪位同仁">
                       <option value="">哪位同仁？</option>
                       {lk.people.filter(p => p.active !== false && p.office_role && p.office_role !== "dispatch").map(p => <option key={p.account} value={p.account}>{p.name}</option>)}
                     </select>)}
-                  {r.pay_method === SETTLE && (advancesOf(r.payer_account).length > 0 || r.advance_ref) && (
-                    <select className="sub" value={r.advance_ref || ""} onChange={e => setRow(i, pickAdvance(e.target.value))} aria-label="沖銷哪一筆暫支款">
-                      <option value="">沖銷哪一筆？</option>
-                      {r.advance_ref && !advances.some(x => x.id === r.advance_ref) && <option value={r.advance_ref}>（原本選的暫支款）</option>}
-                      {advancesOf(r.payer_account).map(x => <option key={x.id} value={x.id}>{shortDate(advanceDate(x))} {x.description}（剩 {money(x.advance.left)}）</option>)}
-                    </select>)}
-                  {r.pay_method === SETTLE && !r.advance_ref && <small className="muted block sub">{advancesOf(r.payer_account).length ? "或填暫支日期" : "暫支日期"}</small>}
+                  {r.pay_method === SETTLE && !r.advance_ref && <small className="muted block sub">暫支日期</small>}
                   {r.pay_method === SETTLE && !r.advance_ref && <input type="date" value={r.advance_date || ""} title="暫支日期（向公司借款的日期）" onChange={e => setRow(i, { advance_date: e.target.value || null })} aria-label="暫支日期" />}
                 </td>}
                 {showVoucher && <td className="w-voucher">
@@ -792,7 +821,7 @@ function ExpenseEditor({ kind, initial, selfId, onSubmit, onCancel }: { kind: Ki
         <datalist id="exp-cats">{[...new Set([...(kind === "reimb" ? TRIP_ITEMS : []), ...(opts.data?.categories || [])])].map(c => <option key={c} value={c} />)}</datalist>
       </div>
       <button type="button" className="btn small exp-add" onClick={() => setRows(rs => { const l = rs[rs.length - 1], row = blankRow(lk.me.account, l?.split ? null : l?.project_id, l?.date);
-        return [...rs, type === "reimb" || mixed ? { ...row, pay_method: l?.pay_method || row.pay_method, payer_account: l ? l.payer_account : row.payer_account, advance_ref: l?.advance_ref, advance_date: l?.advance_date } : { ...row, pay_method: type === "advance" ? ADVANCE : VENDOR, payer_account: type === "advance" ? l?.payer_account : null, voucher_type: type === "advance" ? null : row.voucher_type }]; })}>＋ 新增一列</button>
+        return [...rs, type === "reimb" || mixed ? (budget ? { ...row, ...refOf(budget) } : { ...row, pay_method: l?.pay_method || row.pay_method, payer_account: l ? l.payer_account : row.payer_account, advance_date: l?.advance_date }) : { ...row, pay_method: type === "advance" ? ADVANCE : VENDOR, payer_account: type === "advance" ? l?.payer_account : null, voucher_type: type === "advance" ? null : row.voucher_type }]; })}>＋ 新增一列</button>
 
       {oldPlan && <><h3 className="exp-h">付款方式</h3>
       <div className="toolbar">
