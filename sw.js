@@ -4,9 +4,9 @@
  * - 上新版時整批下載完才換；下載不完整就維持舊版。保留前一版，讓還開著的分頁能繼續用。
  * 版本與檔案清單在建置時填入（vite.config.ts）。
  */
-const VERSION = "491ee9a57141";
-const FILES = ["assets/Admin-3bVl3_7n.js","assets/Ai-CP6mv_iD.js","assets/Attendance-Bax5UlcR.js","assets/Dispatch-49mToqpG.js","assets/Downloads-BmzUA-I8.js","assets/Expenses-DawD-52I.js","assets/Media-BhQUvWwD.js","assets/Meetings-BTVS5FsZ.js","assets/PartTimers-gjJjycgE.js","assets/Partners-DV6AZLQ_.js","assets/People-p52OE5nC.js","assets/PriceRefs-CnKGl2pH.js","assets/ProjectPick-w8UUbb14.js","assets/Projects-DSqToW5M.js","assets/PublicTenders-BX0vlxYk.js","assets/Reports-La5FQIDw.js","assets/Resources-CmX6bT8B.js","assets/SheetFile-C-axjZ54.js","assets/Survey-Ce_7A06s.js","assets/SurveyLink-BQ_e-i5G.js","assets/SurveyPhotoPanel-DkPtTjq-.js","assets/Tenders-DyW0yy3W.js","assets/Timesheet-BK8VDGVB.js","assets/constants-GPIQrIkh.js","assets/early-1f5fa7ca.js","assets/importTemplates-Cbpz7rtq.js","assets/index-BWZTU7qV.js","assets/index-D92bqyDq.css","assets/print-DhnNuXxy.js","logo.png"];
-const ENTRY = "assets/index-BWZTU7qV.js"; // 主程式檔名：確認抓到的網頁和這一版是同一版
+const VERSION = "273fcfa01912";
+const FILES = ["assets/Admin-DHSpBYXQ.js","assets/Ai-BL8mcauF.js","assets/Attendance-CrKpRy3B.js","assets/Dispatch-ChU0Rd31.js","assets/Downloads-DsMXD2RN.js","assets/Expenses-LvCWP3Ar.js","assets/Media-BFoVn5RW.js","assets/Meetings-LGlAzvKZ.js","assets/PartTimers-CfmjIMkD.js","assets/Partners-CG8oUd9w.js","assets/People-c_mrCoVD.js","assets/PriceRefs-DR_xR8cy.js","assets/ProjectPick-CbX6IWiu.js","assets/Projects-YP5E7U8O.js","assets/PublicTenders-DQ74xGE9.js","assets/Reports-CqNYJcqB.js","assets/Resources-XY6IKVjQ.js","assets/SheetFile-BW8ZXojR.js","assets/Survey-CL6G6xiS.js","assets/SurveyLink-vKiI67Gt.js","assets/SurveyPhotoPanel-DMOFdeAE.js","assets/Tenders-B-HS87kl.js","assets/Timesheet-DIRKvH-h.js","assets/constants-GPIQrIkh.js","assets/early-1f5fa7ca.js","assets/importTemplates-CX0FGhGF.js","assets/index-BUII64qK.js","assets/index-D92bqyDq.css","assets/print-DhnNuXxy.js","logo.png"];
+const ENTRY = "assets/index-BUII64qK.js"; // 主程式檔名：確認抓到的網頁和這一版是同一版
 const PREFIX = "impr-office-static-";
 const NAME = PREFIX + VERSION;
 const ROOT = new URL("./", self.location.href);
