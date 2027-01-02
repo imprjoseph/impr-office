@@ -411,3 +411,16 @@ th .pick { margin: -9px -6px; }
 .plan-areas label.on { background: #f3f8f4; border-color: #b9d3c1; }
 .plan-areas input { flex: none; width: 18px; height: 18px; margin-top: 3px; }
 .plan-areas span { min-width: 0; overflow-wrap: anywhere; }
+.share-role { display: grid; grid-template-columns: 64px 1fr; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.share-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.share-row select { flex: 1 1 auto; min-width: 0; max-width: 260px; }
+.share-row input { width: 84px; flex: none; text-align: right; }
+.share-row .btn { flex: none; white-space: nowrap; }
+@media (max-width: 720px) { .share-role { grid-template-columns: 1fr; } .share-row input { width: 72px; } }
+
+/* 拖曳移動表格列 */
+.drag-handle { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; margin: -6px -8px; padding: 0; border: 0; background: none; color: var(--muted); font-size: 18px; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.drag-handle:active { cursor: grabbing; }
+tr.dragging td { opacity: .45; }
+tr.drop-before td { box-shadow: inset 0 3px 0 var(--accent); }
+tr.drop-after td { box-shadow: inset 0 -3px 0 var(--accent); }

@@ -225,6 +225,13 @@ const InventoryService = {
     });
   },
 
+  /** 該充放電的資材（逾期、即將到期、從沒充過），最急的排前面。 */
+  chargeDue(items) {
+    const rank = { '逾期': 0, '未充放電過': 1, '即將到期': 2 };
+    return (items || this.list()).filter(i => i.battery_status in rank)
+      .sort((a, b) => rank[a.battery_status] - rank[b.battery_status] || String(a.battery_next || '').localeCompare(String(b.battery_next || '')));
+  },
+
   options() {
     return { kinds: [INVENTORY_KIND.ASSET, INVENTORY_KIND.CONSUMABLE], modes: [TRACK_MODE.UNIT, TRACK_MODE.BATCH],
       categories: inventoryCategories_(), electronicCategories: electronicCategories_(),

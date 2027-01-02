@@ -93,12 +93,15 @@ const TABLES = {
     'invoice_date:date, received_date:date, ' +
     // 結案：送出（檔案逐項確認已歸檔）→ 主管確認後才算已結案；close_checks、close_ratings 是 JSON
     'archive_location, close_checks, close_ratings, close_status, close_submitted_by, close_submitted_at:dt, ' +
-    'close_reviewed_by, close_reviewed_at:dt, close_review_note') },
+    'close_reviewed_by, close_reviewed_at:dt, close_review_note, ' +
+    // 業績結算表用：專案期程，和同仁分配（JSON：[{ role, account, percent }]，合計 100）
+    'period_start:date, period_end:date, close_shares') },
   // 欄位對應追蹤表「工作進度」：每天只需更新狀態、最新進度、下一步、卡關原因。
   project_tasks: { prefix: 'tsk', cache: false, columns: cols_(
     'project_id!, code, category, title!, owner_account, assistant_account, start_date:date, due_date:date, ' +
     'priority, status!, progress_note, next_step, blocker, waiting_on, last_update_at:dt, done_at:dt, ' +
-    'meeting_id, note') },
+    // sort_order：同仁自己移動過的順序；空白＝沒移動過，依截止日排
+    'meeting_id, note, sort_order:num') },
   // offset_days 以活動日為 T 日，T-60 存 -60。
   task_templates: { prefix: 'tpl', cache: true, columns: cols_(
     'category!, title!, offset_days:num!, priority, role, done_criteria, tip, sort:num, ' +

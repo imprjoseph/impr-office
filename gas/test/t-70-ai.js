@@ -100,6 +100,31 @@ module.exports = (test, { assert }) => {
     assert.match(mails[0].body, /未充放電過\] 相機（C-1）/);
     assert.doesNotMatch(mails[0].body, /延長線/);
     assert.strictEqual(app.runDailyReminders().sent, 0);
+    // 沒有保管人的改提醒主管；一般保養仍不寄
+    const boss = app.repo_('people').findAll().filter(p => p.manager_account).map(p => p.manager_account).filter((x, n, arr) => arr.indexOf(x) === n);
+    assert.ok(boss.length);
+    call('hazel', 'inventory.create', { record: { name: '對講機', quantity: 6, category: '攝影與錄影設備', battery: '有' } });
+    mails.length = 0;
+    assert.strictEqual(app.runDailyReminders().maintenance, boss.length);
+    assert.match(mails[0].body, /對講機.*沒有指定保管人/);
+    assert.match(mails[0].subject, /要保養或充放電/);
+    assert.strictEqual(app.runDailyReminders().sent, 0);
+  });
+  test('[工作台] 電池充放電：保管人看自己的、主管看全部與未標註數；登記後消失', ({ app, call }) => {
+    call('boss', 'people.sync');
+    const mk = r => call('hazel', 'inventory.create', { record: Object.assign({ quantity: 1, category: '攝影與錄影設備', battery: '有' }, r) });
+    const cam = mk({ name: '相機', manager_account: 'amy' }), mic = mk({ name: '對講機' }), old = mk({ name: '舊機' });
+    app.withScriptLock_(() => app.repo_('inventory').updateMany({ [old.id]: { battery: null } }, 'hazel'));
+    const names = who => call(who, 'dashboard.me').charging.map(i => i.name).sort();
+    assert.deepStrictEqual(names('amy'), ['相機']);
+    assert.deepStrictEqual(names('hazel'), []);
+    assert.deepStrictEqual(names('mgr'), ['對講機', '相機'].sort());
+    assert.deepStrictEqual([call('mgr', 'dashboard.me').batteryUnmarked, call('amy', 'dashboard.me').batteryUnmarked], [1, 0]);
+    call('amy', 'maintenance.chargeMany', { ids: [cam.id] });
+    assert.deepStrictEqual(names('amy'), []);
+    assert.deepStrictEqual(names('mgr'), ['對講機']);
+    call('amy', 'maintenance.chargeMany', { ids: [mic.id], maint_date: app.addDays_(app.todayIso_(), -40) });
+    assert.strictEqual(call('mgr', 'dashboard.me').charging[0].status, '逾期');
   });
 
   test('[提醒] 每日提醒：保管的資材該保養也寄給保管人；冷卻期內不重寄；沒保管人不寄', ({ app, call, mails }) => {
@@ -111,7 +136,7 @@ module.exports = (test, { assert }) => {
     const r = app.runDailyReminders();
     assert.deepStrictEqual([r.sent, r.maintenance], [1, 1]);
     assert.strictEqual(mails[0].to, 'amy@impr.com.tw');
-    assert.match(mails[0].subject, /1 項資材要保養/);
+    assert.match(mails[0].subject, /1 項資材要保養或充放電/);
     assert.match(mails[0].body, /未保養過\] 投影機（P-1）.*清濾網/);
     assert.doesNotMatch(mails[0].body, /剛保養|無人保管/);
     assert.strictEqual(app.runDailyReminders().sent, 0);

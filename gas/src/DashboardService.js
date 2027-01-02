@@ -10,6 +10,7 @@ const DashboardService = {
     const projects = ProjectService.list(ctx);
     const open = projects.filter(p => p.light);
     const isApprover = hasRole_(ctx, [ROLES.ADMIN, ROLES.MANAGER]);
+    const stock = InventoryService.list();
     const out = {
       today,
       myTasks: TaskService.mine(ctx).slice(0, 30),
@@ -27,6 +28,11 @@ const DashboardService = {
         .map(p => ({ id: p.id, code: p.code, name: p.name, status: p.close_status, submitted_by: p.close_submitted_by, submitted_at: p.close_submitted_at, note: p.close_review_note })),
       myExpenses: ExpenseService.list('mine', ctx).filter(e => e.status !== EXPENSE_STATUS.PAID).slice(0, 10),
       myLoans: InventoryService.loans().filter(l => l.borrower_account === ctx.account && l.status === LOAN_STATUS.OUT),
+      // 電池充放電：保管人看自己的，主管看全部（含沒有指定保管人的）
+      charging: InventoryService.chargeDue(stock).filter(i => isApprover || i.manager_account === ctx.account).slice(0, 50)
+        .map(i => ({ id: i.id, name: i.name, code: i.code || null, status: i.battery_status, next: i.battery_next, tags: i.battery_due_tags, location: i.location || null, manager_account: i.manager_account || null })),
+      // 沒標註有沒有電池的不會提醒，所以請主管先標
+      batteryUnmarked: isApprover ? stock.filter(i => i.battery_unmarked).length : 0,
       approvals: null,
       finance: null,
     };
@@ -51,7 +57,7 @@ const DashboardService = {
 
 /** 首頁會讀到的表；審核、財務區塊的表只有看得到的人才讀。 */
 function dashboardTables_(ctx) {
-  const t = ['projects', 'people', 'project_tasks', 'budget_lines', 'tenders', 'site_surveys', 'contract_items', 'expense_claims', 'inventory', 'inventory_units', 'loans'];
+  const t = ['projects', 'people', 'project_tasks', 'budget_lines', 'tenders', 'site_surveys', 'contract_items', 'expense_claims', 'inventory', 'inventory_units', 'loans', 'maintenance_logs'];
   if (hasRole_(ctx, [ROLES.ADMIN, ROLES.MANAGER])) t.push('attendance', 'leaves', 'overtime', 'corrections');
   return t;
 }

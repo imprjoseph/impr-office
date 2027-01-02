@@ -61,7 +61,7 @@ module.exports = (test, { assert }) => {
     }
     const checks = {};
     app.ARCHIVE_ITEMS.forEach(x => { checks[x] = 'done'; });
-    const sent = call('hazel', 'project.close', { id: project.id, expectedUpdatedAt: done.updated_at, checks, archive_location: 'NAS', ratings: [] });
+    const sent = call('hazel', 'project.close', { id: project.id, expectedUpdatedAt: done.updated_at, checks, archive_location: 'NAS', ratings: [], period: { period_start: '2026-01-01', period_end: '2026-12-31' }, shares: [{ role: '專案', account: 'hazel', percent: 100 }] });
     call('mgr', 'project.closeReview', { id: project.id, expectedUpdatedAt: sent.updated_at, approve: true });
     assert.deepStrictEqual(titles('hazel'), []);
   });

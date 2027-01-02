@@ -19,7 +19,8 @@ export default function Inventory() {
   const items = useLoad<any[]>("inventory.withStock");
   const loans = useLoad<any[]>("loan.list");
   const opts = useLoad<any>("inventory.options");
-  const [view, setView] = useState("master");
+  // 首頁的充放電提醒會直接開到保養檔
+  const [view, setView] = useState(location.hash.endsWith("/maint") ? "maint" : "master");
   const [editing, setEditing] = useState<any | null | undefined>(undefined);
   const [borrowing, setBorrowing] = useState<any | null>(null);
   const [unitsOf, setUnitsOf] = useState<any | null>(null);

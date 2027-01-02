@@ -63,7 +63,7 @@ module.exports = (test, { assert }) => {
     const checks = {};
     items.forEach(x => { checks[x] = 'done'; });
     const close = (who, over) => call(who, 'project.close', Object.assign({ id: project.id, expectedUpdatedAt: cur().updated_at, checks, archive_location: 'https://drive.google.com/x',
-      ratings: [{ supplier_id: sup.id, score: 4 }], notes: { success_notes: '順利' } }, over));
+      ratings: [{ supplier_id: sup.id, score: 4 }], notes: { success_notes: '順利' }, period: { period_start: '2026-09-01', period_end: '2026-12-31' }, shares: [{ role: '專案', account: 'hazel', percent: 100 }] }, over));
     const review = (who, approve, note) => call(who, 'project.closeReview', { id: project.id, expectedUpdatedAt: cur().updated_at, approve, note });
     const stage = (who, st) => call(who, 'project.setStage', { id: project.id, expectedUpdatedAt: cur().updated_at, stage: st });
     const rating = () => call('hazel', 'supplier.list').find(x => x.id === sup.id).rating_count || 0;
@@ -90,6 +90,37 @@ module.exports = (test, { assert }) => {
     assert.strictEqual(stage('mgr', '結案中').close_status, null);
     close('hazel'); review('mgr', true);
     assert.strictEqual(rating(), 1);
+  });
+
+  test('[業績結算表] 主管確認後才拿得到；預算、實際支出、毛利率、分配；分配要剛好 100%；別人看不到分配；舊的結案要補', ({ app, call, properties }) => {
+    call('boss', 'people.sync');
+    const { project } = call('hazel', 'project.create', { record: { name: '結算案', start_date: '2026-12-10' } });
+    const got = who => call(who || 'hazel', 'project.get', { id: project.id }), cur = () => got().project;
+    const items = got().archiveItems, checks = {}; items.forEach(x => { checks[x] = 'done'; });
+    ['活動照片', '活動影片', '報價單（給客戶）', '廠商報價單', '簡報'].forEach(x => assert.ok(items.includes(x), x)); assert.ok(items.some(x => x.startsWith('各類文稿')));
+    const S = [{ role: '專案', account: 'hazel', percent: 40 }, { role: '設計', account: 'amy', percent: 33.3 }, { role: '現場', account: 'amy', percent: 26.7 }];
+    const close = over => call('hazel', 'project.close', Object.assign({ id: project.id, expectedUpdatedAt: cur().updated_at, checks, archive_location: '共檔/結算案', ratings: [], notes: {}, period: { period_start: '2026-10-01', period_end: '2027-01-15' }, shares: S }, over));
+    const review = approve => call('mgr', 'project.closeReview', { id: project.id, expectedUpdatedAt: cur().updated_at, approve, note: 'x' }), sheet = who => call(who || 'hazel', 'project.settlement', { id: project.id });
+    const bad = (shares, re) => assert.throws(() => close({ shares }), e => re.test(e.message), String(re));
+    bad(undefined, /請填同仁分配/); bad([], /請填同仁分配/); bad(S.slice(1), /合計要是 100%，目前是 60%/); bad([{ role: '老闆', account: 'amy', percent: 100 }], /角色/); bad([{ role: '專案', account: 'nobody', percent: 100 }], /請選同仁/);
+    bad([{ role: '專案', account: 'amy', percent: 50 }, { role: '專案', account: 'amy', percent: 50 }], /重複/); bad([{ role: '專案', account: 'amy', percent: 33.33 }], /一位小數/); bad([{ role: '專案', account: 'amy', percent: -1 }], /大於 0/);
+    assert.throws(() => close({ period: { period_start: '2026-10-01' } }), e => /期程/.test(e.message)); assert.throws(() => close({ period: { period_start: '2026-10-02', period_end: '2026-10-01' } }));
+    assert.throws(() => sheet(), e => /才能列印/.test(e.message));
+    close(); assert.throws(() => sheet(), e => /才能列印/.test(e.message));
+    assert.strictEqual(got('amy').project.close_shares, undefined); assert.ok(got('mgr').project.close_shares); assert.strictEqual(call('amy', 'project.list').find(x => x.id === project.id).close_shares, undefined);
+    review(true); assert.throws(() => sheet(), e => /客戶預算/.test(e.message)); assert.throws(() => sheet('amy'), e => e.code === 'FORBIDDEN_ERROR');
+    call('hazel', 'budget.addLine', { project_id: project.id, record: { category: '場地', item: '會議廳', quote_amount: 100000, cost_estimate: 90000, cost_actual: 60000 } });
+    let r = sheet(); assert.deepStrictEqual([r.budget, r.budget_source, r.actual, r.margin, r.margin_rate, r.period_start, r.period_end], [100000, '報價單合計', 60000, 40000, 0.4, '2026-10-01', '2027-01-15']);
+    assert.deepStrictEqual(r.shares.map(x => [x.role, x.percent]), [['專案', 40], ['設計', 33.3], ['現場', 26.7]]); assert.deepStrictEqual(r.pending, { count: 0, amount: 0 });
+    call('hazel', 'project.update', { id: project.id, expectedUpdatedAt: cur().updated_at, patch: { contract_amount: 120000 } });
+    const claim = call('amy', 'expense.create', { record: { description: '場地尾款', items: [{ date: '2026-12-10', item: '採購', voucher_type: '收據', quantity: 1, unit_price: 5000, pay_method: '同仁代墊', project_id: project.id }] } });
+    call('amy', 'expense.submit', { id: claim.id, expectedUpdatedAt: claim.updated_at });
+    r = sheet('mgr'); assert.deepStrictEqual([r.budget, r.budget_source, r.actual, r.margin_rate, r.pending], [120000, '合約金額', 60000, 0.5, { count: 1, amount: 5000 }]);
+    // 改版前結案的：沒有分配，請主管重新開啟再補
+    app.withScriptLock_(() => app.repo_('projects').updateMany({ [project.id]: { close_shares: null } }, 'boss')); assert.throws(() => sheet(), e => /還沒填同仁分配/.test(e.message));
+    call('mgr', 'project.setStage', { id: project.id, expectedUpdatedAt: cur().updated_at, stage: '結案中' }); assert.throws(() => sheet(), e => /才能列印/.test(e.message));
+    app.withScriptLock_(() => app.repo_('projects').updateMany({ [project.id]: { close_status: '待主管確認', close_checks: '{"合約與報價單":"done"}' } }, 'boss')); assert.throws(() => review(true), e => /還沒確認檔案.*退回/.test(e.message)); review(false);
+    close(); review(true); assert.strictEqual(sheet().shares.length, 3);
   });
 
   test('[會議] 會議連同待辦建立，待辦成為專案工作並帶 meeting_id；待辦缺標題整筆不寫', ({ app, call }) => {
@@ -422,6 +453,36 @@ module.exports = (test, { assert }) => {
     // 只有主管與管理者能批次刪除：PM 本人、一般同仁、工讀生都不行
     ['hazel', 'amy', 'pt1'].forEach(who => assert.throws(() => call(who, 'task.deleteMany', { project_id: p.id, items: [item(d)] }), /權限/));
     assert.deepStrictEqual(call('boss', 'task.deleteMany', { project_id: p.id, items: [item(d)] }).removed, [d.id]);
+  });
+  test('[專案] 工作可以移動順序：不動更新時間、新增的依截止日插入、可改回依截止日', ({ call, app }) => {
+    const p = call('hazel', 'project.create', { record: { name: '移動案', start_date: '2027-05-01' } }).project;
+    const q = call('hazel', 'project.create', { record: { name: '移動別案', start_date: '2027-05-01' } }).project;
+    const add = (proj, title, due_date) => call('hazel', 'task.create', { project_id: proj.id, record: { title, due_date } });
+    const [a, b, c] = [['甲', '2027-02-01'], ['乙', '2027-03-01'], ['丙', '2027-04-01']].map(x => add(p, x[0], x[1]));
+    const other = add(q, '別案', '2027-02-01');
+    const names = () => call('hazel', 'project.get', { id: p.id }).tasks.map(t => t.title).join('');
+    const move = (t, target, place, who) => call(who || 'amy', 'task.move', { project_id: p.id, id: t.id, target_id: target.id, place });
+    assert.strictEqual(names(), '甲乙丙');
+    move(c, a, 'before');
+    assert.strictEqual(names(), '丙甲乙');
+    move(c, a, 'after');
+    assert.strictEqual(names(), '甲丙乙');
+    move(a, b, 'after');
+    assert.strictEqual(names(), '丙乙甲');
+    move(a, a, 'after');
+    assert.strictEqual(names(), '丙乙甲');
+    // 移動不算內容異動：拿移動前的版本還是存得進去
+    assert.strictEqual(app.repo_('project_tasks').findById(a.id).updated_at, a.updated_at);
+    call('hazel', 'task.update', { id: a.id, expectedUpdatedAt: a.updated_at, patch: { status: '進行中' } });
+    // 新增的：依截止日插在第一個比它晚的前面；沒有截止日的放最後
+    add(p, '丁', '2027-02-15'); add(p, '戊', null);
+    assert.strictEqual(names(), '丁丙乙甲戊');
+    assert.throws(() => move(a, other, 'before'), /不在這個專案/);
+    assert.throws(() => move(other, a, 'before'), /不在這個專案/);
+    assert.throws(() => move(a, b, 'x'), /位置/);
+    assert.throws(() => move(a, b, 'before', 'pt1'), /權限/);
+    call('amy', 'task.resetOrder', { project_id: p.id });
+    assert.strictEqual(names(), '甲丁乙丙戊');
   });
   test('[專案] 案件編號可以自己填、可以改；不能重複或空白，只有主管、管理者、PM 能改', ({ call, app }) => {
     const mk = rec => call('hazel', 'project.create', { record: Object.assign({ start_date: '2027-05-01' }, rec) }).project;

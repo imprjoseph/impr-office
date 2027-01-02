@@ -401,6 +401,7 @@ function webSources_(content) {
  * 平日早上寄送：每人一封待辦摘要（逾期、卡關、即將到期、久未更新），
  * 自己負責的合約要求事項（期限前 contract_remind_days 天起、逾期），
  * 加上自己保管、該保養或該充放電的資材（逾期、7 天內到期、從沒做過）。
+ * 有電池的資材沒有指定保管人、或保管人收不到信時，充放電改提醒主管。
  * 同一件工作提醒後隔 remind_cooldown_days 天才再提醒；逾期超過 escalate_overdue_days 天副本給主管。
  */
 function runDailyReminders() {
@@ -427,12 +428,15 @@ function runDailyReminders() {
     if (!c.owner || recent[c.owner + '|' + c.id]) return;
     (contractByOwner[c.owner] = contractByOwner[c.owner] || []).push(c);
   });
-  // 待保養資材寄給保管人（沒指定保管人的在系統的「保養檔」看得到，不寄）
+  // 待保養資材寄給保管人（沒指定保管人的在系統的「保養檔」看得到，不寄；充放電例外，改寄主管）
   const maintByOwner = {};
-  const addMaint = (i, ref, reason, text) => {
-    if (!i.manager_account || recent[i.manager_account + '|' + ref]) return;
-    (maintByOwner[i.manager_account] = maintByOwner[i.manager_account] || []).push({ ref, reason, text });
+  const addMaint = (i, ref, reason, text, account) => {
+    const to = account || i.manager_account;
+    if (!to || recent[to + '|' + ref]) return;
+    (maintByOwner[to] = maintByOwner[to] || []).push({ ref, reason, text });
   };
+  const canMail = account => !!(people[account] && people[account].email && people[account].active !== false);
+  const managers = managerAccounts_(people).filter(canMail);
   InventoryService.list().forEach(i => {
     const name = i.name + (i.code ? '（' + i.code + '）' : ''), place = i.location ? '　地點：' + i.location : '';
     if (i.maint_status && i.maint_status !== '正常') {
@@ -440,8 +444,11 @@ function runDailyReminders() {
         name + (i.next_maint_date ? '　下次保養 ' + i.next_maint_date : '') + (i.maintenance_note ? '　項目：' + i.maintenance_note : '') + place);
     }
     if (i.battery_status && i.battery_status !== '正常') {
-      addMaint(i, i.id + ':battery', '保養充放電' + i.battery_status, '・[' + (i.battery_status === '逾期' ? '充放電逾期' : i.battery_status === '即將到期' ? '該充放電了' : '未充放電過') + '] ' +
-        name + (i.battery_next ? '　期限 ' + i.battery_next : '') + (i.battery_due_tags.length ? '　' + i.battery_due_tags.join('、') : '') + place);
+      const text = '・[' + (i.battery_status === '逾期' ? '充放電逾期' : i.battery_status === '即將到期' ? '該充放電了' : '未充放電過') + '] ' +
+        name + (i.battery_next ? '　期限 ' + i.battery_next : '') + (i.battery_due_tags.length ? '　' + i.battery_due_tags.join('、') : '') + place;
+      const add = (note, account) => addMaint(i, i.id + ':battery', '保養充放電' + i.battery_status, text + note, account);
+      if (canMail(i.manager_account)) add('');
+      else managers.forEach(m => add(i.manager_account ? '　（保管人收不到信，請改派）' : '　（沒有指定保管人）', m));
     }
   });
   const logs = [];
@@ -456,7 +463,7 @@ function runDailyReminders() {
     const maintText = maint.map(m => m.text).join('\n');
     const contractText = contracts.map(c => '・[' + (c.days_left < 0 ? '逾期 ' + -c.days_left + ' 天' : c.days_left === 0 ? '今天到期' : '剩 ' + c.days_left + ' 天') + '] ' +
       c.project_name + '／' + c.category + '：' + c.title + '（期限 ' + c.due_date + '）' + (c.penalty ? '　沒做到：' + c.penalty : '')).join('\n');
-    const plain = [contractText ? '合約要求事項：\n' + contractText : '', taskText && contractText ? '專案工作：\n' + taskText : taskText, maintText ? '你保管的資材需要保養或充放電：\n' + maintText : ''].filter(Boolean).join('\n\n');
+    const plain = [contractText ? '合約要求事項：\n' + contractText : '', taskText && contractText ? '專案工作：\n' + taskText : taskText, maintText ? '資材需要保養或充放電：\n' + maintText : ''].filter(Boolean).join('\n\n');
     let summary = '';
     try {
       summary = AiService.callClaude_(CLAUDE_SUMMARY_MODEL_, '你是專案助理。用繁體中文寫 3 句以內的今日重點提醒：先講最急的，語氣友善具體，不要條列、不要客套。',
@@ -470,9 +477,9 @@ function runDailyReminders() {
       name: 'IMPR 進度追蹤系統',
       to: person.email,
       cc: worst.length && manager && manager.email ? manager.email : undefined,
-      subject: '【imPR】今日待辦提醒：' + [contracts.length ? contracts.length + ' 項合約要求' : '', tasks.length ? tasks.length + ' 件工作' : '', maint.length ? maint.length + ' 項資材要保養' : ''].filter(Boolean).join('、') + '需要注意',
+      subject: '【imPR】今日待辦提醒：' + [contracts.length ? contracts.length + ' 項合約要求' : '', tasks.length ? tasks.length + ' 件工作' : '', maint.length ? maint.length + ' 項資材要保養或充放電' : ''].filter(Boolean).join('、') + '需要注意',
       body: (summary ? summary + '\n\n' : '') + plain + '\n\n' +
-        [contracts.length ? '合約要求做完請到專案的「合約要求」改成已完成。' : '', tasks.length ? '請到公司系統更新狀態、最新進度與下一步。' : '', maint.length ? '保養完請到「資材 → 保養檔」登記。' : ''].filter(Boolean).join(''),
+        [contracts.length ? '合約要求做完請到專案的「合約要求」改成已完成。' : '', tasks.length ? '請到公司系統更新狀態、最新進度與下一步。' : '', maint.length ? '保養或充放電完請到「資材 → 保養檔」登記。' : ''].filter(Boolean).join(''),
     });
     sent++;
     tasks.forEach(t => logs.push({ account, ref_id: t.id, reason: t.light, sent_on: today }));
@@ -483,6 +490,13 @@ function runDailyReminders() {
   const count = m => Object.keys(m).reduce((n, a) => n + m[a].length, 0);
   const contracts = count(contractByOwner), maintenance = count(maintByOwner);
   return { sent, tasks: logs.filter(l => !/^(合約|保養)/.test(l.reason)).length, contracts, maintenance };
+}
+
+/** 主管：有同仁把他設為直屬主管的人。 */
+function managerAccounts_(people) {
+  const out = {};
+  Object.keys(people).forEach(a => { if (people[a].manager_account) out[people[a].manager_account] = true; });
+  return Object.keys(out);
 }
 
 /** 每週五寄給 admin 與主管：專案燈號、毛利警示、待審項目、各人逾期件數。 */
@@ -502,10 +516,8 @@ function runWeeklyReport() {
   } catch (e) {
     summary = '';
   }
-  const people = repo_('people').findAll();
-  const managers = {};
-  people.forEach(p => { if (p.manager_account) managers[p.manager_account] = true; });
-  const to = people.filter(p => p.active !== false && p.email && managers[p.account]).map(p => p.email);
+  const people = indexBy_(repo_('people').findAll(), 'account');
+  const to = managerAccounts_(people).map(a => people[a]).filter(p => p && p.active !== false && p.email).map(p => p.email);
   if (to.length) MailApp.sendEmail({ to: to.join(','), subject: '【imPR】每週專案報告 ' + today, body: (summary ? summary + '\n\n' : '') + facts });
   return { recipients: to.length };
 }

@@ -77,7 +77,12 @@ const table = (cols: Col[], rows: Cell[][], total?: Cell[]) => {
 /** 直接列印。 */
 export function printClaims(claims: PrintClaim[], range?: string): boolean {
   const doc = claimDoc(claims, range);
-  return openPrint(`<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><title>${esc(doc.title + (claims.length === 1 ? " " + claims[0].description : ""))}</title><style>
+  return printDoc(doc, doc.title + (claims.length === 1 ? " " + claims[0].description : ""));
+}
+
+/** 把表格文件開成列印視窗；請款彙總表和業績結算表共用。 */
+export function printDoc(doc: TableDoc, title: string): boolean {
+  return openPrint(`<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><title>${esc(title)}</title><style>
     body{font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;color:#222;margin:32px;font-size:13px}
     h1{font-size:22px;margin:0 0 4px}.top{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:14px}
     .meta{display:grid;grid-template-columns:auto 1fr auto 1fr;gap:4px 12px;margin:0 0 14px}.meta b{color:#555;font-weight:500}
@@ -91,7 +96,7 @@ export function printClaims(claims: PrintClaim[], range?: string): boolean {
   </style></head><body>${doc.watermark ? `<div class="draft">${esc(doc.watermark)}</div>` : ""}
   <div class="top"><div><h1>${esc(doc.title)}</h1><div>${esc(doc.subtitle)}</div></div><img src="${new URL("./logo.png", location.href).href}" alt="imPR 新動力公關" height="36"></div>
   ${doc.meta.length ? `<div class="meta">${doc.meta.map(([k, v]) => `<b>${esc(k)}</b><span>${esc(v)}</span>`).join("")}</div>` : ""}
-  ${table(doc.cols, doc.rows, doc.total)}
+  ${table(doc.cols, doc.rows, doc.total.length ? doc.total : undefined)}
   ${doc.note ? `<p class="d">${esc(doc.note)}</p>` : ""}
   ${doc.sections.map(s => `<h2>${esc(s.title)}</h2>${table(s.cols, s.rows)}`).join("")}
   <div class="sign">${doc.sign.map(s => `<span>${esc(s)}</span>`).join("")}</div>

@@ -5,11 +5,13 @@ import { NeedsCard, TaskPlan } from "./TaskPlan";
 import { call } from "../api";
 import { projectYear } from "../ProjectPick";
 import { MeetingList } from "./Meetings";
+import { Place, useRowDrag } from "../rowDrag";
 import { TaskRow, tasksFromGrid } from "../taskImport";
 import { quoteTemplate, taskTemplate } from "../importTemplates";
 import { SheetFile } from "../SheetFile";
 import { ProjectImport } from "./ProjectImport";
 import { openPrint } from "../print";
+import { pdfSettlement, printSettlement, Settlement } from "../settlementPrint";
 import { PROJECT_TYPES } from "../constants";
 import { quoteAmount, quoteFromGrid } from "../quoteImport";
 import { Grid } from "../xlsx";
@@ -287,7 +289,7 @@ export function ProjectDetail({ id, start }: { id: string; start?: string }) {
       {tab === "meetings" && <Meetings project={p} meetings={data.meetings} reload={reload} />}
       {tab === "suppliers" && <Bookings project={p} bookings={data.bookings} reload={reload} />}
       {tab === "budget" && <Budget project={p} reload={reload} />}
-      {tab === "close" && <Close key={p.updated_at} project={p} bookings={data.bookings} items={data.archiveItems || []} reload={reload} />}
+      {tab === "close" && <Close key={p.updated_at} project={p} bookings={data.bookings} items={data.archiveItems || []} roles={data.shareRoles || []} tasks={data.tasks} canSeeFinance={!!data.canSeeFinance} reload={reload} />}
       {editing && (
         <Modal title="編輯專案" onClose={() => setEditing(false)}>
           <ProjectEditForm project={p} finance={data.canSeeFinance} onSubmit={saveProject} onCancel={() => setEditing(false)} busy={busy}
@@ -338,8 +340,36 @@ function Tasks({ project, tasks, needs, options, reload, onPlan, onAdd }: { proj
   // 狀態與進度改動先顯示在畫面上，停手 1.5 秒後一次寫入
   const queue = useSaveQueue("task.updateMany", reload);
   // 已完成、取消的燈號就是狀態本身；其他燈號等伺服器重算
-  const shown = queue.apply(tasks).map(t => ["已完成", "取消"].includes(t.status) ? { ...t, light: t.status } : t);
+  const [order, setOrder] = useState<string[] | null>(null);
+  const placed = order ? [...tasks].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)) : tasks;
+  const shown = queue.apply(placed).map(t => ["已完成", "取消"].includes(t.status) ? { ...t, light: t.status } : t);
   const rows = shown.filter(t => filter === "all" || (filter === "mine" ? t.owner_account === lk.me.account : !["已完成", "取消"].includes(t.status)));
+  // 移動：畫面先動，依序一筆一筆送出；全部存好、讀到新資料後，改用伺服器的順序
+  const moves = useRef({ waiting: 0, last: Promise.resolve() as Promise<unknown> });
+  const [moving, setMoving] = useState(0);
+  useEffect(() => { if (!moves.current.waiting) setOrder(null); }, [tasks]);
+  const move = (id: string, targetId: string, place: Place) => {
+    setOrder(cur => {
+      const ids = (cur || tasks.map(t => t.id)).filter(x => x !== id);
+      ids.splice(ids.indexOf(targetId) + (place === "after" ? 1 : 0), 0, id);
+      return ids;
+    });
+    const m = moves.current;
+    setMoving(++m.waiting);
+    m.last = m.last.then(async () => {
+      const r = await run(() => call("task.move", { project_id: project.id, id, target_id: targetId, place }));
+      setMoving(--m.waiting);
+      if (!r && !m.waiting) setOrder(null);
+      if (!m.waiting) reload();
+    });
+  };
+  const drag = useRowDrag(rows.map(t => t.id), move);
+  const sorted = tasks.some(t => t.sort_order);
+  const resetOrder = async () => {
+    if (!confirm("改回依截止日排列？大家移動過的順序會取消。")) return;
+    const r = await run(() => call("task.resetOrder", { project_id: project.id }), "已改回依截止日排列");
+    if (r) reload();
+  };
   const save = async (values: any) => {
     if (editing) {
       if (values.status === "卡關" && !(values.blocker ?? editing.blocker)) { alert("改成「卡關」要填卡關原因"); return; }
@@ -383,6 +413,8 @@ function Tasks({ project, tasks, needs, options, reload, onPlan, onAdd }: { proj
         <Tabs tabs={[["open", "未完成"], ["mine", "我的"], ["all", "全部"]]} value={filter} onChange={setFilter} />
         <span className="spacer" />
         {(queue.waiting > 0 || queue.saving > 0) && <span className="muted small save-state">{queue.saving > 0 ? "儲存中…" : queue.waiting + " 項待儲存"}</span>}
+        {moving > 0 && <span className="muted small save-state">順序儲存中…</span>}
+        {sorted && !moving && <button className="btn" disabled={busy} onClick={resetOrder}>依截止日排列</button>}
         {!locked && <>
           <button className="btn" onClick={onPlan}>依需求列待辦</button>
           <button className="btn" onClick={() => setImporting(true)}>代入參考工作</button>
@@ -410,7 +442,8 @@ function Tasks({ project, tasks, needs, options, reload, onPlan, onAdd }: { proj
           <button className="btn danger" disabled={busy || unsaved} onClick={removeChosen}>{busy ? "刪除中…" : unsaved ? "等待儲存…" : "刪除 " + chosen.length + " 項"}</button>
         </div>
       )}
-      <Table rows={rows} onRow={t => setEditing(t)} empty="沒有工作。" columns={[
+      <Table rows={rows} onRow={t => setEditing(t)} rowClass={drag.rowClass} empty="沒有工作。" columns={[
+        ...(rows.length > 1 ? [{ key: "move", label: "", render: (t: any) => drag.handle(t.id, t.title) }] : []),
         ...(canPick ? [{ key: "pick", label: <label className="pick"><input type="checkbox" checked={allPicked} aria-label="全選"
           ref={el => { if (el) el.indeterminate = chosen.length > 0 && !allPicked; }}
           onChange={() => setPicked(allPicked ? {} : Object.fromEntries(rows.map(t => [t.id, true])))} /></label>,
@@ -983,14 +1016,62 @@ function printQuote(project: any, data: any, lk: any) {
   openPrint(html);
 }
 
-/** 結案：同仁逐項確認檔案已歸檔後送出，主管確認才算已結案。 */
-function Close({ project, bookings, items, reload }: { project: any; bookings: any[]; items: string[]; reload: () => void }) {
+interface Share { role: string; account: string; percent: string | number }
+const shareTotal = (rows: Share[]) => Math.round(rows.reduce((s, r) => s + (Number(r.percent) || 0), 0) * 10) / 10;
+
+/** 同仁分配：專案、執行、設計、現場各列幾位同仁和比例，全案合計 100%。 */
+function Shares({ roles, rows, onChange }: { roles: string[]; rows: Share[]; onChange: (r: Share[]) => void }) {
+  const lk = useLookups(), total = shareTotal(rows);
+  const set = (i: number, patch: Partial<Share>) => onChange(rows.map((r, k) => (k === i ? { ...r, ...patch } : r)));
+  return <>
+    <h3>同仁協助分配</h3>
+    <p className="muted small">會印在業績結算表。沒有的分工留空就好，全部合計要 100%。</p>
+    {roles.map(role => (
+      <div className="share-role" key={role}>
+        <b>{role}</b>
+        <div>
+          {rows.map((r, i) => r.role === role && (
+            <div className="share-row" key={i}>
+              <select value={r.account} onChange={e => set(i, { account: e.target.value })} aria-label={role + "同仁"}>
+                <option value="">選同仁</option>
+                {lk.people.map(x => <option key={x.account} value={x.account}>{x.name}</option>)}
+              </select>
+              <input type="number" inputMode="decimal" min={0} max={100} step={0.1} value={r.percent} onChange={e => set(i, { percent: e.target.value })} aria-label={role + "比例"} /> %
+              <button className="btn small" onClick={() => onChange(rows.filter((_, k) => k !== i))}>移除</button>
+            </div>
+          ))}
+          <button className="btn small" onClick={() => onChange([...rows, { role, account: "", percent: "" }])}>＋ 加同仁</button>
+        </div>
+      </div>
+    ))}
+    <p>合計 <b className={total === 100 ? "" : "red"}>{total}%</b></p>
+  </>;
+}
+
+/** 業績結算表：主管確認結案後才能列印；數字每次向後端拿最新的。 */
+function SettlementButtons({ project }: { project: any }) {
+  const { busy, run } = useAction();
+  const go = async (fn: (s: Settlement) => unknown) => { const s = await run(() => call<Settlement>("project.settlement", { id: project.id })); if (s) await fn(s); };
+  return <div className="modal-foot">
+    <button className="btn" disabled={busy} onClick={() => go(pdfSettlement)}>業績結算表 PDF</button>
+    <button className="btn primary" disabled={busy} onClick={() => go(printSettlement)}>列印業績結算表</button>
+  </div>;
+}
+
+/** 結案：同仁逐項確認檔案已放回共檔後送出，主管確認才算已結案，之後才能列印業績結算表。 */
+function Close({ project, bookings, items, roles, tasks, canSeeFinance, reload }: { project: any; bookings: any[]; items: string[]; roles: string[]; tasks: any[]; canSeeFinance: boolean; reload: () => void }) {
   const lk = useLookups();
   const supplierIds = [...new Set(bookings.map(b => b.supplier_id))];
   const [scores, setScores] = useState<Record<string, number>>(() => Object.fromEntries(parseJson<any[]>(project.close_ratings, []).map(r => [r.supplier_id, Number(r.score)])));
   const [checks, setChecks] = useState<Record<string, string>>(() => parseJson(project.close_checks, {}));
   const [location, setLocation] = useState<string>(project.archive_location || project.drive_folder_url || "");
   const [notes, setNotes] = useState({ success_notes: project.success_notes || "", improve_notes: project.improve_notes || "" });
+  // 期程先用工作的最早與最晚日期、活動日期推算，可以改
+  const [period, setPeriod] = useState(() => {
+    const days = [project.start_date, project.end_date, ...tasks.filter(t => t.status !== "取消").flatMap(t => [t.start_date, t.due_date])].filter(Boolean).sort();
+    return { period_start: project.period_start || days[0] || "", period_end: project.period_end || days[days.length - 1] || "" };
+  });
+  const [shares, setShares] = useState<Share[]>(() => { const s = parseJson<Share[]>(project.close_shares, []); return s.length ? s : project.pm_account ? [{ role: roles[0], account: project.pm_account, percent: "" }] : []; });
   const { busy, run } = useAction();
   const base = { id: project.id, expectedUpdatedAt: project.updated_at };
   const done = (r: any) => { if (r) { reload(); lk.refresh(["projects"]); } };
@@ -1002,7 +1083,7 @@ function Close({ project, bookings, items, reload }: { project: any; bookings: a
     const review = async (approve: boolean) => {
       const note = approve ? "" : prompt("退回原因（同仁會看到）：");
       if (note === null || (!approve && !note.trim())) return;
-      if (approve && !confirm("確認檔案都已歸檔，同意「" + project.name + "」結案？")) return;
+      if (approve && !confirm("確認檔案都已放回共檔，同意「" + project.name + "」結案？")) return;
       done(await run(() => call("project.closeReview", { ...base, approve, note }), approve ? "已結案" : "已退回"));
     };
     return (
@@ -1010,9 +1091,11 @@ function Close({ project, bookings, items, reload }: { project: any; bookings: a
         <h3>{pending ? "已送出結案，等主管確認" : "這個專案已結案"}</h3>
         {project.close_submitted_by && <p className="muted">送出：{lk.nameOf(project.close_submitted_by)}
           {!pending && project.close_reviewed_by && <>・主管確認：{lk.nameOf(project.close_reviewed_by)} {new Date(project.close_reviewed_at).toLocaleDateString("zh-TW")}</>}</p>}
-        {project.archive_location && <p>歸檔位置：{/^https?:\/\//.test(project.archive_location)
+        {project.archive_location && <p>共檔位置：{/^https?:\/\//.test(project.archive_location)
           ? <a href={project.archive_location} target="_blank" rel="noreferrer" style={{ overflowWrap: "anywhere" }}>{project.archive_location}</a> : project.archive_location}</p>}
-        {Object.keys(saved).length > 0 && <ul className="list">{Object.entries(saved).map(([k, v]) => <li key={k}>{v === "done" ? "✅" : "—"} {k}　<span className="muted small">{v === "done" ? "已歸檔" : "本案沒有"}</span></li>)}</ul>}
+        {Object.keys(saved).length > 0 && <ul className="list">{Object.entries(saved).map(([k, v]) => <li key={k}>{v === "done" ? "✅" : "—"} {k}　<span className="muted small">{v === "done" ? "已放回共檔" : "本案沒有"}</span></li>)}</ul>}
+        {project.period_start && <p>專案期程：{project.period_start.replace(/-/g, "/")}～{(project.period_end || "").replace(/-/g, "/")}</p>}
+        {project.close_shares && <p>同仁協助分配：{parseJson<Share[]>(project.close_shares, []).map(s => s.role + " " + lk.nameOf(s.account) + " " + s.percent + "%").join("、")}</p>}
         <p>成功經驗：{project.success_notes || "—"}</p>
         <p>待改進：{project.improve_notes || "—"}</p>
         {pending && ratings.length > 0 && <p>供應商評分：{ratings.map(r => (lk.suppliers.find(s => s.id === r.supplier_id)?.name || r.supplier_id) + " " + r.score + " 分").join("、")}</p>}
@@ -1023,30 +1106,40 @@ function Close({ project, bookings, items, reload }: { project: any; bookings: a
             <button className="btn primary" disabled={busy} onClick={() => review(true)}>確認結案</button>
           </>}
         </div>}
+        {pending ? <p className="muted small">主管確認後，才能列印業績結算表。</p> : !canSeeFinance ? null : project.close_status === "已確認" && project.close_shares ? <SettlementButtons project={project} />
+          : <p className="muted small">這案結案時還沒有檔案檢查或同仁分配。要列印業績結算表，請主管把上面的階段改回「結案中」，補好後重新送出。</p>}
       </div>
     );
   }
 
   const left = items.filter(x => !checks[x]);
+  const todo = left.length ? "還有 " + left.length + " 項檔案沒確認" : !location.trim() ? "還沒填共檔位置" : !period.period_start || !period.period_end ? "還沒填專案期程"
+    : period.period_end < period.period_start ? "期程的結束日期早於開始日期" : shares.some(s => !s.account || !(Number(s.percent) > 0)) ? "同仁分配有還沒填完的" : shareTotal(shares) !== 100 ? "同仁分配合計要 100%" : "";
   const submit = async () => {
     const ratings = Object.entries(scores).filter(([, s]) => s > 0).map(([supplier_id, score]) => ({ supplier_id, score }));
-    done(await run(() => call("project.close", { ...base, checks, archive_location: location, ratings, notes }), "已送出，等主管確認"));
+    done(await run(() => call("project.close", { ...base, checks: Object.fromEntries(items.map(x => [x, checks[x]])), archive_location: location, ratings, notes, period, shares: shares.map(s => ({ ...s, percent: Number(s.percent) })) }), "已送出，等主管確認"));
   };
   return (
     <div className="card">
       {project.close_status === "退回補件" && <p className="error">主管退回：{project.close_review_note}</p>}
-      <h3>檔案歸檔確認</h3>
-      <p className="muted small">每一項都要確認；送出後由主管確認，才算結案。</p>
+      <h3>檔案是否放回共檔</h3>
+      <p className="muted small">每一項都要確認；送出後由主管確認，才算結案，也才能列印業績結算表。</p>
       {items.map(x => (
         <div className="archive-row" key={x} role="radiogroup" aria-label={x}>
           <span>{x}</span>
-          {[["done", "已歸檔"], ["na", "本案沒有"]].map(([v, label]) => (
+          {[["done", "已放回共檔"], ["na", "本案沒有"]].map(([v, label]) => (
             <label key={v}><input type="radio" name={"archive-" + x} checked={checks[x] === v} onChange={() => setChecks({ ...checks, [x]: v })} /> {label}</label>
           ))}
         </div>
       ))}
-      <label className="field full" style={{ margin: "12px 0" }}><span>歸檔位置（雲端資料夾網址或存放地點）</span>
+      <label className="field full" style={{ margin: "12px 0" }}><span>共檔位置（雲端資料夾網址或存放地點）</span>
         <input value={location} onChange={e => setLocation(e.target.value)} /></label>
+      <h3>專案期程</h3>
+      <div className="form-grid">
+        <label className="field"><span>開始</span><input type="date" value={period.period_start} onChange={e => setPeriod({ ...period, period_start: e.target.value })} /></label>
+        <label className="field"><span>結束</span><input type="date" value={period.period_end} onChange={e => setPeriod({ ...period, period_end: e.target.value })} /></label>
+      </div>
+      <Shares roles={roles} rows={shares} onChange={setShares} />
       <h3>結案心得</h3>
       <div className="form-grid">
         <label className="field full"><span>成功經驗</span><textarea value={notes.success_notes} onChange={e => setNotes({ ...notes, success_notes: e.target.value })} /></label>
@@ -1062,8 +1155,8 @@ function Close({ project, bookings, items, reload }: { project: any; bookings: a
         </div>
       ))}
       <div className="modal-foot">
-        <span className="muted small">{left.length ? "還有 " + left.length + " 項沒確認" : !location.trim() ? "還沒填歸檔位置" : ""}</span>
-        <button className="btn primary" onClick={submit} disabled={busy || left.length > 0 || !location.trim()}>送主管確認結案</button>
+        <span className="muted small">{todo}</span>
+        <button className="btn primary" onClick={submit} disabled={busy || !!todo}>送主管確認結案</button>
       </div>
     </div>
   );

@@ -437,7 +437,7 @@ export function Loading({ error, loading }: { error?: string; loading?: boolean 
 // ---------- 資料表 ----------
 export interface Column<T> { key: string; label: ReactNode; render?: (row: T) => ReactNode; num?: boolean; hideSm?: boolean }
 // 列資料一律當 any：後端回傳的欄位依表而異，逐表寫型別的成本大於好處。
-export function Table({ rows, columns, onRow, onRowIntent, empty }: { rows: any[]; columns: Column<any>[]; onRow?: (r: any) => void; onRowIntent?: (r: any) => void; empty?: string }) {
+export function Table({ rows, columns, onRow, onRowIntent, rowClass, empty }: { rows: any[]; columns: Column<any>[]; onRow?: (r: any) => void; onRowIntent?: (r: any) => void; rowClass?: (r: any) => string; empty?: string }) {
   // 滑鼠停在某列一下（或手指按下）就先開始載入，點下去時資料多半已經在路上
   const intentTimer = useRef<number | undefined>(undefined);
   const intent = onRowIntent ? (r: any) => ({
@@ -453,7 +453,7 @@ export function Table({ rows, columns, onRow, onRowIntent, empty }: { rows: any[
         <thead><tr>{columns.map(c => <th key={c.key} className={(c.num ? "num " : "") + (c.hideSm ? "hide-sm" : "")}>{c.label}</th>)}</tr></thead>
         <tbody>
           {rows.map((r, i) => (
-            <tr key={r.id || i} className={(onRow ? "clickable" : "") + (r._pending ? " pending" : "")} tabIndex={onRow ? 0 : undefined}
+            <tr key={r.id || i} data-id={r.id} className={(onRow ? "clickable" : "") + (r._pending ? " pending" : "") + (rowClass ? " " + rowClass(r) : "")} tabIndex={onRow ? 0 : undefined}
               onClick={onRow ? () => onRow(r) : undefined} onKeyDown={onRow ? e => { if (e.key === "Enter") onRow(r); } : undefined} {...intent(r)}>
               {columns.map(c => <td key={c.key} className={(c.num ? "num " : "") + (c.hideSm ? "hide-sm" : "")}>{c.render ? c.render(r) : String((r as any)[c.key] ?? "—")}</td>)}
             </tr>

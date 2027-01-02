@@ -88,7 +88,7 @@ async function draw(doc: TableDoc): Promise<HTMLCanvasElement[]> {
     y += h + 5;
   }
   y += 8;
-  table(doc.cols, [...doc.rows, doc.total], { bold: doc.rows.length });
+  table(doc.cols, doc.total.length ? [...doc.rows, doc.total] : doc.rows, { bold: doc.rows.length });
   if (doc.note) { y += 6; font(10.5); text(doc.note, M, y, "#555"); y += 14; }
   for (const s of doc.sections) {
     y += 16; if (y + 70 > H - M - 20) newPage();

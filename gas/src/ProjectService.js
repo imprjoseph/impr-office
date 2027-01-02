@@ -10,7 +10,10 @@ const PROJECT_CLOSED_STAGES_ = ['活動完成', '結案中', '已結案', '暫�
 // 結案流程：送出 → 主管確認（已結案）或退回
 const CLOSE_STATUS = { SUBMITTED: '待主管確認', APPROVED: '已確認', RETURNED: '退回補件' };
 // 結案前要逐項確認的檔案；本案沒有的選「本案沒有」
-const ARCHIVE_ITEMS = ['合約與報價單', '企劃書與簡報', '設計完稿檔', '活動照片與影片', '簽到表與名單', '成果報告與驗收文件', '發票與支出憑證'];
+const ARCHIVE_ITEMS = ['活動照片', '活動影片', '合約', '報價單（給客戶）', '廠商報價單', '企劃書', '簡報', '各類文稿（新聞稿、致詞稿、流程、主持稿）',
+  '設計完稿檔', '簽到表與名單', '成果報告與驗收文件', '發票與支出憑證'];
+// 業績結算表的同仁分配：四種角色，全案合計 100%
+const SHARE_ROLES = ['專案', '執行', '設計', '現場'];
 const TASK_STATUSES = ['未開始', '進行中', '待內部確認', '待客戶確認', '待廠商回覆', '卡關', '已完成', '取消'];
 const TASK_DONE_STATUSES_ = ['已完成', '取消'];
 const TASK_WAITING_STATUSES_ = ['待內部確認', '待客戶確認', '待廠商回覆'];
@@ -45,6 +48,7 @@ const ProjectService = {
     if (this.canSeeFinance(ctx, project)) return project;
     const c = Object.assign({}, project);
     PROJECT_FINANCE_FIELDS_.forEach(f => { delete c[f]; });
+    if (project.close_submitted_by !== ctx.account) delete c.close_shares; // 業績分配只給財務角色、PM 和送出的人看
     return c;
   },
 
@@ -67,7 +71,7 @@ const ProjectService = {
     const finance = this.canSeeFinance(ctx, project);
     return {
       project: Object.assign(this.present(ctx, project), { stats, light: projectLight_(project, stats, today) }),
-      tasks: sortBy_(tasks, 'due_date').map(t => Object.assign({}, t, { light: taskLight_(t, today) })),
+      tasks: orderTasks_(tasks).map(t => Object.assign({}, t, { light: taskLight_(t, today) })),
       meetings: sortBy_(repo_('meetings').findWhere(m => m.project_id === id), 'meeting_date').reverse(),
       bookings: repo_('supplier_bookings').findWhere(b => b.project_id === id && b.status !== BOOKING_STATUS.CANCELLED),
       surveys: SurveyService.forProject(id),
@@ -75,7 +79,7 @@ const ProjectService = {
       needs: PlanService.forProject(id),
       budget: finance && typeof BudgetService !== 'undefined' ? BudgetService.forProject(id) : null,
       canSeeFinance: finance,
-      archiveItems: ARCHIVE_ITEMS,
+      archiveItems: ARCHIVE_ITEMS, shareRoles: SHARE_ROLES,
     };
   },
 
@@ -256,13 +260,17 @@ const ProjectService = {
       ARCHIVE_ITEMS.forEach(x => { checks[x] = given[x]; });
       const location = String(input.archive_location || '').trim();
       if (!location) throw new AppError(ERROR_CODES.VALIDATION, '請填歸檔位置（雲端資料夾網址或存放地點）');
+      const period = pickAllowed_(input.period || {}, ['period_start', 'period_end'], '專案期程');
+      if (!period.period_start || !period.period_end) throw new AppError(ERROR_CODES.VALIDATION, '請填專案期程的開始與結束日期');
+      assertDateRange_(period.period_start, period.period_end);
+      const shares = closeShares_(input.shares);
       input.ratings.forEach(r => { if (!(Number(r.score) >= RATING_MIN_ && Number(r.score) <= RATING_MAX_)) throw new AppError(ERROR_CODES.VALIDATION, '評分必須是 1 到 5'); });
-      const saved = repo.writeSnapshot(snapshot, Object.assign({}, pickAllowed_(input.notes || {}, ['success_notes', 'improve_notes'], '結案心得'), {
-        stage: '結案中', archive_location: location, close_checks: JSON.stringify(checks), close_ratings: JSON.stringify(input.ratings),
+      const saved = repo.writeSnapshot(snapshot, Object.assign({}, pickAllowed_(input.notes || {}, ['success_notes', 'improve_notes'], '結案心得'), period, {
+        close_shares: JSON.stringify(shares), stage: '結案中', archive_location: location, close_checks: JSON.stringify(checks), close_ratings: JSON.stringify(input.ratings),
         close_status: CLOSE_STATUS.SUBMITTED, close_submitted_by: ctx.account, close_submitted_at: nowIso_(),
         close_reviewed_by: null, close_reviewed_at: null, close_review_note: null,
       }), ctx.account);
-      audit_(ctx, 'project.close.submit', 'projects', id, { location, checks });
+      audit_(ctx, 'project.close.submit', 'projects', id, { location, checks, shares });
       return this.present(ctx, saved);
     });
   },
@@ -275,6 +283,8 @@ const ProjectService = {
       const cur = snapshot.record;
       if (cur.close_status !== CLOSE_STATUS.SUBMITTED) throw new AppError(ERROR_CODES.VALIDATION, '這個專案沒有待確認的結案');
       if (!approve && !note) throw new AppError(ERROR_CODES.VALIDATION, '退回請寫原因');
+      const lack = approve ? closeLack_(cur) : '';
+      if (lack) throw new AppError(ERROR_CODES.VALIDATION, lack + '，請退回，讓同仁補好再送');
       const saved = repo.writeSnapshot(snapshot, Object.assign({
         close_status: approve ? CLOSE_STATUS.APPROVED : CLOSE_STATUS.RETURNED,
         close_reviewed_by: ctx.account, close_reviewed_at: nowIso_(), close_review_note: note || null,
@@ -289,7 +299,60 @@ const ProjectService = {
       return this.present(ctx, saved);
     });
   },
+
+  /**
+   * 業績結算表：主管確認檔案歸檔（已結案）後才拿得到，前端拿到才能列印。
+   * 實際支出 = 手填的實際成本＋已核准與已付款的費用＋派遣人力，不含預估；和毛利報表用預估補足的算法不同。
+   */
+  settlement(id, ctx) {
+    const p = repo_('projects').findById(id);
+    if (!p) throw new AppError(ERROR_CODES.NOT_FOUND, '找不到專案');
+    if (!this.canSeeFinance(ctx, p)) throw new AppError(ERROR_CODES.FORBIDDEN, '只有專案 PM 或財務角色可以列印業績結算表');
+    if (p.stage !== '已結案' || p.close_status !== CLOSE_STATUS.APPROVED) throw new AppError(ERROR_CODES.VALIDATION, '要先確認檔案都放回共檔，並經主管確認結案，才能列印業績結算表');
+    const lack = closeLack_(p);
+    if (lack) throw new AppError(ERROR_CODES.VALIDATION, lack + '，請主管把階段改回「結案中」，補好重新送出');
+    const b = BudgetService.forProject(id), contract = Number(p.contract_amount) || 0, budget = contract || b.totals.quote;
+    if (!(budget > 0)) throw new AppError(ERROR_CODES.VALIDATION, '還沒有客戶預算，請先在「編輯專案」填合約金額，或填報價單');
+    const actual = b.totals.actual, people = indexBy_(repo_('people').findAll({ includeDeleted: true }), 'account');
+    const nameOf = account => (people[account] && people[account].name) || account || '';
+    const out = {
+      code: p.code, name: p.name, client_name: p.client_name || null, pm: nameOf(p.pm_account),
+      period_start: p.period_start, period_end: p.period_end, start_date: p.start_date || null, end_date: p.end_date || null,
+      budget, budget_source: contract ? '合約金額' : '報價單合計', actual, margin: budget - actual, margin_rate: Math.round((budget - actual) / budget * 1000) / 1000,
+      pending: { count: b.pendingExpenses.length, amount: Math.round(sum_(b.pendingExpenses, 'amount')) },
+      shares: JSON.parse(p.close_shares).map(s => ({ role: s.role, name: nameOf(s.account), percent: s.percent })),
+      reviewed_by: nameOf(p.close_reviewed_by), reviewed_at: p.close_reviewed_at,
+    };
+    withScriptLock_(() => audit_(ctx, 'project.settlement', 'projects', id, { budget, actual }));
+    return out;
+  },
 };
+
+/** 檢查同仁分配：角色、同仁、百分比，合計要剛好 100。 */
+function closeShares_(rows) {
+  if (!Array.isArray(rows) || !rows.length) throw new AppError(ERROR_CODES.VALIDATION, '請填同仁分配');
+  if (rows.length > 60) throw new AppError(ERROR_CODES.VALIDATION, '同仁分配最多 60 列');
+  const people = indexBy_(repo_('people').findAll(), 'account'), seen = {};
+  const out = rows.map((r, i) => {
+    const label = '同仁分配第 ' + (i + 1) + ' 列：', role = r && r.role, account = r && r.account, percent = Number(r && r.percent);
+    if (SHARE_ROLES.indexOf(role) === -1) throw new AppError(ERROR_CODES.VALIDATION, label + '請選角色');
+    if (!account || !people[account]) throw new AppError(ERROR_CODES.VALIDATION, label + '請選同仁');
+    if (!(percent > 0 && percent <= 100) || Math.abs(percent * 10 - Math.round(percent * 10)) > 1e-9) throw new AppError(ERROR_CODES.VALIDATION, label + '比例要大於 0、不超過 100，最多一位小數');
+    if (seen[role + '|' + account]) throw new AppError(ERROR_CODES.VALIDATION, label + '同一個角色重複列了同一位同仁');
+    seen[role + '|' + account] = true;
+    return { role, account, percent };
+  });
+  const total = Math.round(sum_(out, 'percent') * 10) / 10;
+  if (total !== 100) throw new AppError(ERROR_CODES.VALIDATION, '同仁分配合計要是 100%，目前是 ' + total + '%');
+  return out;
+}
+
+/** 改版前送出的結案沒有新的檢查項與分配；缺什麼就說什麼，都齊了回空字串。 */
+function closeLack_(p) {
+  const checks = JSON.parse(p.close_checks || '{}'), missing = ARCHIVE_ITEMS.filter(x => checks[x] !== 'done' && checks[x] !== 'na');
+  if (missing.length) return '還沒確認檔案：' + missing.join('、');
+  return !p.close_shares ? '還沒填同仁分配' : !p.period_start || !p.period_end ? '還沒填專案期程' : '';
+}
 
 const TaskService = {
   create(projectId, data, ctx) {
@@ -461,6 +524,41 @@ const TaskService = {
     });
   },
 
+  /**
+   * 把一項工作移到另一項的前面或後面。只傳「移哪一項、移到誰旁邊」，兩個人同時移動也不會互相蓋掉。
+   * 順序不算內容異動：不改更新時間，別人正在編輯的工作不會因此存檔失敗。
+   */
+  move(projectId, id, targetId, place, ctx) {
+    if (['before', 'after'].indexOf(place) === -1) throw new AppError(ERROR_CODES.VALIDATION, '移動的位置不正確');
+    return withScriptLock_(() => {
+      const list = orderTasks_(repo_('project_tasks').findWhere(t => t.project_id === projectId));
+      const moving = list.find(t => t.id === id);
+      const rest = list.filter(t => t.id !== id);
+      const at = rest.findIndex(t => t.id === targetId);
+      if (!moving || (id !== targetId && at === -1)) throw new AppError(ERROR_CODES.NOT_FOUND, '工作已經不在這個專案，請重新整理');
+      if (id !== targetId) {
+        rest.splice(place === 'before' ? at : at + 1, 0, moving);
+        this.saveOrder_(rest, i => i + 1, ctx);
+      }
+      return { id };
+    });
+  },
+
+  /** 取消自己排的順序，改回依截止日。 */
+  resetOrder(projectId, ctx) {
+    return withScriptLock_(() => {
+      this.saveOrder_(repo_('project_tasks').findWhere(t => t.project_id === projectId), () => null, ctx);
+      audit_(ctx, 'task.resetOrder', 'projects', projectId, {});
+      return { project_id: projectId };
+    });
+  },
+
+  saveOrder_(list, orderOf, ctx) {
+    const patches = {};
+    list.forEach((t, i) => { const n = orderOf(i); if ((t.sort_order || null) !== n) patches[t.id] = { sort_order: n }; });
+    if (Object.keys(patches).length) repo_('project_tasks').updateMany(patches, ctx.account, true);
+  },
+
   mine(ctx) {
     const today = todayIso_();
     const open = indexBy_(repo_('projects').findWhere(p => PROJECT_CLOSED_STAGES_.indexOf(p.stage) === -1), 'id');
@@ -628,6 +726,18 @@ const MeetingService = {
     });
   },
 };
+
+/** 專案裡的工作順序：移動過的照移動的順序；之後新增、還沒排過的，依截止日插進去（沒有截止日的放最後）。 */
+function orderTasks_(tasks) {
+  const byDue = sortBy_(tasks, 'due_date');
+  const out = sortBy_(byDue.filter(t => t.sort_order), 'sort_order');
+  if (!out.length) return byDue;
+  byDue.filter(t => !t.sort_order).forEach(t => {
+    const at = t.due_date ? out.findIndex(x => x.due_date && x.due_date > t.due_date) : -1;
+    if (at === -1) out.push(t); else out.splice(at, 0, t);
+  });
+  return out;
+}
 
 function assertTaskValues_(t) {
   if (t.status && TASK_STATUSES.indexOf(t.status) === -1) throw new AppError(ERROR_CODES.VALIDATION, '未知的狀態：' + t.status);
@@ -923,8 +1033,10 @@ function projectRoutes_() {
       ProjectService.remove(requireString_(p, 'id'), requireString_(p, 'expectedUpdatedAt'), ctx) },
     'project.close': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
       ProjectService.submitClose(requireString_(p, 'id'), requireString_(p, 'expectedUpdatedAt'), {
-        checks: p.checks, archive_location: p.archive_location, notes: p.notes,
+        checks: p.checks, archive_location: p.archive_location, notes: p.notes, period: p.period, shares: p.shares,
         ratings: requireArray_(p, 'ratings').map(r => pickAllowed_(r, ['supplier_id', 'score', 'comment'], '評分')) }, ctx) },
+    'project.settlement': { roles: INTERNAL_ROLES_, prefetch: ['projects', 'budget_lines', 'project_changes', 'expense_claims', 'attendance', 'dispatch_assignments', 'people'], handler: (p, ctx) =>
+      ProjectService.settlement(requireString_(p, 'id'), ctx) },
     'project.closeReview': { roles: [ROLES.ADMIN, ROLES.MANAGER], handler: (p, ctx) =>
       ProjectService.reviewClose(requireString_(p, 'id'), requireString_(p, 'expectedUpdatedAt'), p.approve === true, p.note ? String(p.note).trim() : '', ctx) },
     'task.create': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
@@ -951,6 +1063,9 @@ function projectRoutes_() {
     // 批次刪除影響大，只開放主管（與管理者）；其他同仁仍可單筆刪除
     'task.deleteMany': { roles: [ROLES.ADMIN, ROLES.MANAGER], handler: (p, ctx) =>
       TaskService.removeMany(requireString_(p, 'project_id'), requireArray_(p, 'items'), ctx) },
+    'task.move': { roles: INTERNAL_ROLES_, handler: (p, ctx) =>
+      TaskService.move(requireString_(p, 'project_id'), requireString_(p, 'id'), requireString_(p, 'target_id'), p.place, ctx) },
+    'task.resetOrder': { roles: INTERNAL_ROLES_, handler: (p, ctx) => TaskService.resetOrder(requireString_(p, 'project_id'), ctx) },
     'task.mine': { roles: INTERNAL_ROLES_, handler: (p, ctx) => TaskService.mine(ctx) },
     'task.templatePreview': { roles: INTERNAL_ROLES_, handler: p => TaskService.templatePreview(requireString_(p, 'project_id')) },
     'task.copyPreview': { roles: INTERNAL_ROLES_, handler: p => TaskService.copyPreview(requireString_(p, 'project_id'), requireString_(p, 'from_project_id')) },

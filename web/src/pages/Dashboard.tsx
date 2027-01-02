@@ -60,6 +60,19 @@ export default function Dashboard() {
                 ))}</ul>
               </section>
             )}
+            {(data.charging?.length > 0 || data.batteryUnmarked > 0) && (
+              <section className="card">
+                <h2>電池該充放電{data.charging.length > 0 ? "（" + data.charging.length + "）" : ""}</h2>
+                <ul className="list">
+                  {data.charging.map((i: any) => (
+                    <li key={i.id}><a href="#/resources/maint"><b>{i.name}</b>
+                      <span className="meta"><span className={i.status === "逾期" ? "red" : ""}>{i.status === "即將到期" ? "期限 " + shortDate(i.next) : i.status === "逾期" ? "逾期，期限 " + shortDate(i.next) : "還沒登記過"}</span>
+                        ・{i.manager_account ? "保管人 " + nameOf(i.manager_account) : "沒有指定保管人"}{i.location ? "・" + i.location : ""}{i.tags.length ? "・" + i.tags.join("、") : ""}</span></a></li>
+                  ))}
+                  {data.batteryUnmarked > 0 && <li><a href="#/resources"><b>{data.batteryUnmarked} 項電子類資材還沒標註有沒有電池</b><span className="meta">沒標註的不會提醒充放電，點這裡標註</span></a></li>}
+                </ul>
+              </section>
+            )}
             {data.contracts?.length > 0 && (
               <section className="card">
                 <h2>合約要求（一週內到期與逾期 {data.contracts.length} 項）</h2>
